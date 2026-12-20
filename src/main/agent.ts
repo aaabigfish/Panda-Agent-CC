@@ -1,0 +1,337 @@
+import type { BrowserWindow } from 'electron'
+import { randomUUID } from 'crypto'
+import type { AgentEvent, Attachment, ChatMessage, Conversation, ImageBlock } from '@shared/types'
+import { getState as getBrowserState } from './browser'
+import { geometry } from './computer'
+import { callLLM, isContextOverflow, type LLMRequest } from './llm'
+import { mcpStatus } from './mcp'
+import { getSettings } from './settings'
+import { getConversation, getProject, saveConversation } from './store'
+import { findTool, getTools, permissionOf } from './tools'
+
+const MAX_STEPS = 50
+const runs = new Map<string, AbortController>()
+const pendingConfirms = new Map<string, (ok: boolean) => void>()
+
+export const isRunning = (convId: string) => runs.has(convId)
+
+export function stopAgent(convId: string) {
+  runs.get(convId)?.abort()
+}
+
+export function resolveConfirm(requestId: string, ok: boolean) {
+  pendingConfirms.get(requestId)?.(ok)
+  pendingConfirms.delete(requestId)
+}
+
+/** 保证每个 tool call 都有对应结果（中断后历史可能不完整，API 会报错） */
+function sanitize(messages: ChatMessage[]): ChatMessage[] {
+  const out: ChatMessage[] = []
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i]
+    out.push(m)
+    if (m.role !== 'assistant' || !m.toolCalls?.length) continue
+    const answered = new Set<string>()
+    let j = i + 1
+    for (; j < messages.length && messages[j].role === 'tool'; j++) {
+      const t = messages[j] as Extract<ChatMessage, { role: 'tool' }>
+      answered.add(t.toolCallId)
+      out.push(t)
+    }
+    for (const tc of m.toolCalls) {
+      if (!answered.has(tc.id)) out.push({ role: 'tool', toolCallId: tc.id, name: tc.name, content: '(已取消)', isError: true })
+    }
+    i = j - 1
+  }
+  return out
+}
+
+/** 截图很占 token：只把最近几张图片发给 LLM，更早的替换为文字占位 */
+const MAX_IMAGES = 3
+function keepRecentImages(messages: ChatMessage[]): ChatMessage[] {
+  let kept = 0
+  return messages
+    .slice()
+    .reverse()
+    .map((m) => {
+      if (m.role !== 'tool' || !m.images?.length) return m
+      if (kept < MAX_IMAGES) {
+        kept += m.images.length
+        return m
+      }
+      return { ...m, images: undefined, content: `${m.content}\n(较早的截图已省略)` }
+    })
+    .reverse()
+}
+
+// ---------------- 上下文压缩 ----------------
+// 上下文超过 settings.contextLimit 时，把较早的消息交给 LLM 总结成摘要；
+// 之后只发送「摘要 + 最近的消息」。界面上仍完整显示全部历史。
+
+/** 粗略估算 token（中文约 1 字 1 token，英文约 4 字符 1 token，取折中） */
+function estimate(m: ChatMessage): number {
+  let chars = m.content.length
+  let media = 0
+  if (m.role === 'user') for (const a of m.attachments ?? []) a.kind === 'text' ? (chars += a.data.length) : (media += a.kind === 'pdf' ? a.data.length / 400 : 1600)
+  if (m.role === 'assistant') chars += JSON.stringify(m.toolCalls ?? []).length
+  if (m.role === 'tool') media += (m.images?.length ?? 0) * 1600
+  return Math.ceil(chars / 2) + media
+}
+
+/** 当前上下文大小：最近一次 LLM 调用的真实用量 + 之后新增消息的估算 */
+function contextSize(conv: Conversation): number {
+  const from = conv.compact?.upto ?? 0
+  let total = 0
+  for (let i = conv.messages.length - 1; i >= from; i--) {
+    const m = conv.messages[i]
+    if (m.role === 'assistant' && m.usage) return total + m.usage.inputTokens + m.usage.outputTokens
+    total += estimate(m)
+  }
+  return total + (conv.compact ? estimate({ role: 'user', content: conv.compact.summary }) : 0)
+}
+
+/** 实际发给 LLM 的消息：摘要 + 未压缩部分 */
+function toSend(conv: Conversation): ChatMessage[] {
+  const msgs = conv.messages.slice(conv.compact?.upto ?? 0)
+  if (conv.compact) {
+    const head = `<earlier_conversation_summary>\n${conv.compact.summary}\n</earlier_conversation_summary>\n（以上是更早对话的摘要，原文已省略。）`
+    if (msgs[0]?.role === 'user') msgs[0] = { ...msgs[0], content: `${head}\n\n${msgs[0].content}` }
+    else msgs.unshift({ role: 'user', content: head })
+  }
+  return keepRecentImages(sanitize(msgs))
+}
+
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…(省略 ${s.length - n} 字符)` : s)
+
+function transcript(messages: ChatMessage[]): string {
+  return messages
+    .map((m) => {
+      if (m.role === 'user') {
+        const files = m.attachments?.map((a) => a.name).join(', ')
+        return `【用户】${files ? `(附件: ${files}) ` : ''}${m.content}`
+      }
+      if (m.role === 'assistant') {
+        const calls = (m.toolCalls ?? []).map((tc) => `[调用 ${tc.name} ${clip(JSON.stringify(tc.args), 600)}]`).join('\n')
+        return `【助手】${m.content}${calls ? `\n${calls}` : ''}`
+      }
+      return `【工具结果 ${m.name}${m.isError ? ' 失败' : ''}】${clip(m.content, 1500)}`
+    })
+    .join('\n\n')
+}
+
+const SUMMARY_PROMPT = `你负责压缩一段 AI 助手与用户的工作对话，摘要会替代原文供助手继续工作。请用中文输出，保留：
+1. 用户的目标、要求和偏好（尽量保留原话）
+2. 已完成的工作与关键结论
+3. 涉及的文件路径、命令、配置、报错信息等具体细节
+4. 尚未完成的事项和下一步计划
+只输出摘要本身，不要寒暄。`
+
+/** 压缩成功返回 true；没有可压缩的内容（如只有一条超长消息）返回 false */
+async function compactConversation(conv: Conversation, req: Omit<LLMRequest, 'system' | 'messages' | 'tools' | 'onText'>, limit: number) {
+  const from = conv.compact?.upto ?? 0
+  // 从后往前保留约 30% 预算的最近消息；切点不能落在 tool 消息上（会和对应的 tool call 分开）
+  let kept = 0
+  let cut = conv.messages.length
+  for (let i = conv.messages.length - 1; i > from; i--) {
+    kept += estimate(conv.messages[i])
+    if (kept > limit * 0.3) break
+    if (conv.messages[i].role !== 'tool') cut = i
+  }
+  if (cut === conv.messages.length) {
+    // 最后一段本身就很大：至少保留最后一个非 tool 消息起的内容
+    for (let i = conv.messages.length - 1; i > from; i--) if (conv.messages[i].role !== 'tool') { cut = i; break }
+  }
+  if (cut <= from) return false
+  const prev = conv.compact ? `【更早对话的摘要】\n${conv.compact.summary}\n\n` : ''
+  const body = clip(prev + transcript(conv.messages.slice(from, cut)), 400000)
+  const res = await callLLM({
+    ...req,
+    maxTokens: Math.min(req.maxTokens, 8000),
+    thinking: 'off',
+    system: SUMMARY_PROMPT,
+    messages: [{ role: 'user', content: `<conversation>\n${body}\n</conversation>\n\n请输出摘要。` }],
+    tools: [],
+    onText: () => {}
+  })
+  conv.compact = { upto: cut, summary: res.content.trim() }
+  return true
+}
+
+function browserContext(convId: string): string {
+  const s = getBrowserState(convId)
+  if (!s.tabs.length) return '(未打开任何标签页)'
+  return s.tabs.map((t) => `${t.id === s.activeId ? '[当前] ' : ''}#${t.id} ${t.title} — ${t.url}`).join('\n  ')
+}
+
+function systemPrompt(convId: string, base: string, allowedDirs: string[], hosts: string[], projectName?: string) {
+  const project = projectName
+    ? `- 当前项目: ${projectName}，项目主目录: ${allowedDirs[0] ?? '(未设置)'}（用户提到的相对路径、"项目里的文件"默认指这里；执行命令时 cwd 默认用它）\n`
+    : ''
+  return `${base}
+
+# 环境
+- 操作系统: Windows（本地命令使用 PowerShell）
+- 当前时间: ${new Date().toLocaleString('zh-CN')}
+${project}- 允许访问的本地目录: ${allowedDirs.join(', ') || '(无)'}
+- 可用 SSH 主机: ${hosts.join(', ') || '(无)'}
+- 内置浏览器标签页（本会话专属；用户说"我打开的页面/这个网页"时指的就是这里，用 browser_read / browser_screenshot 查看）:
+  ${browserContext(convId)}
+- 本机桌面（computer_* 工具，主显示器）: 截图坐标系 ${screenSize()}。用于操作内置浏览器之外的桌面程序；网页任务优先用 browser_* 工具。先 computer_screenshot 看清界面再操作，坐标取截图上目标元素的中心；操作后核对返回的截图确认结果。
+- MCP 服务器: ${mcpContext()}`
+}
+
+function screenSize() {
+  const g = geometry()
+  return `${g.width}x${g.height}（实际分辨率 ${g.physW}x${g.physH}）`
+}
+
+function mcpContext() {
+  const list = mcpStatus().filter((s) => s.state === 'connected')
+  return list.length ? list.map((s) => `${s.name}（工具前缀 mcp__${s.name.replace(/[^a-zA-Z0-9_-]/g, '_')}__，${s.tools.length} 个工具）`).join('；') : '(无)'
+}
+
+export async function runAgent(
+  win: BrowserWindow,
+  convId: string,
+  projectId: string | undefined,
+  userText: string,
+  attachments?: Attachment[]
+) {
+  if (runs.has(convId)) throw new Error('该会话正在运行中')
+  const ac = new AbortController()
+  runs.set(convId, ac)
+  const emit = (e: AgentEvent) => !win.isDestroyed() && win.webContents.send('agent:event', convId, e)
+
+  const now = Date.now()
+  const conv: Conversation = (await getConversation(convId)) ?? {
+    id: convId,
+    projectId,
+    title: (userText || attachments?.[0]?.name || '新会话').slice(0, 40).replace(/\s+/g, ' '),
+    createdAt: now,
+    updatedAt: now,
+    messages: []
+  }
+  const globalSettings = await getSettings()
+  const project = conv.projectId ? await getProject(conv.projectId) : undefined
+  // 项目会话只能访问项目目录；旧会话（无项目）沿用全局工作目录
+  const settings = project ? { ...globalSettings, allowedDirs: project.dirs } : globalSettings
+  const push = async (m: ChatMessage) => {
+    m.ts = Date.now()
+    conv.messages.push(m)
+    conv.updatedAt = Date.now()
+    emit({ type: 'message', message: m })
+    // 运行期间用户可能重命名/置顶/归档，以磁盘上的为准，避免被覆盖
+    const disk = await getConversation(convId)
+    if (disk) {
+      conv.title = disk.title
+      conv.pinned = disk.pinned
+      conv.archived = disk.archived
+    }
+    await saveConversation(conv)
+  }
+
+  let partial = ''
+  try {
+    await push({ role: 'user', content: userText, attachments: attachments?.length ? attachments : undefined })
+    const provider = settings.providers.find((p) => p.id === settings.activeProviderId)
+    if (!provider) throw new Error('未选择 LLM Provider，请在设置中配置')
+    const system = systemPrompt(convId, settings.systemPrompt, settings.allowedDirs, settings.sshHosts.map((h) => h.name), project?.name)
+    const activeTools = getTools().filter((t) => permissionOf(t.name, settings) !== 'deny')
+    const base = {
+      provider,
+      model: settings.activeModel,
+      maxTokens: settings.maxTokens,
+      thinking: settings.thinkingEffort,
+      signal: ac.signal,
+      onRetry: (attempt: number, max: number, err: string) => {
+        partial = ''
+        emit({ type: 'status', text: `请求失败，正在重试（${attempt}/${max}）：${err.slice(0, 120)}`, resetStream: true })
+      }
+    }
+    const compact = async () => {
+      emit({ type: 'status', text: '上下文较长，正在压缩较早的对话…' })
+      const ok = await compactConversation(conv, base, settings.contextLimit || 100000)
+      if (ok) {
+        await saveConversation(conv)
+        emit({ type: 'compacted', compact: conv.compact! })
+      }
+      return ok
+    }
+
+    for (let step = 0; step < MAX_STEPS; step++) {
+      partial = ''
+      if (settings.contextLimit > 0 && contextSize(conv) > settings.contextLimit) await compact()
+      const call = () =>
+        callLLM({
+          ...base,
+          system,
+          messages: toSend(conv),
+          tools: activeTools,
+          onText: (d) => {
+            partial += d
+            emit({ type: 'text', delta: d })
+          },
+          onThinking: (d) => emit({ type: 'thinking', delta: d })
+        })
+      let res
+      try {
+        res = await call()
+      } catch (e) {
+        // 超出模型上下文窗口：强制压缩一次再试
+        if (!isContextOverflow(e) || !(await compact())) throw e
+        partial = ''
+        res = await call()
+      }
+      partial = ''
+      await push({
+        role: 'assistant',
+        content: res.content,
+        thinking: res.thinking,
+        toolCalls: res.toolCalls.length ? res.toolCalls : undefined,
+        usage: res.usage
+      })
+      if (!res.toolCalls.length) break
+
+      for (const tc of res.toolCalls) {
+        if (ac.signal.aborted) throw new Error('aborted')
+        const tool = findTool(tc.name)
+        let content: string
+        let images: ImageBlock[] | undefined
+        let isError = false
+        try {
+          if (!tool) throw new Error(`未知工具: ${tc.name}`)
+          const mode = permissionOf(tc.name, settings)
+          if (mode === 'deny') throw new Error('该工具已被用户禁用')
+          if (mode === 'ask') {
+            const requestId = randomUUID()
+            const ok = await new Promise<boolean>((resolve) => {
+              pendingConfirms.set(requestId, resolve)
+              ac.signal.addEventListener('abort', () => resolve(false), { once: true })
+              win.webContents.send('agent:confirm', convId, { requestId, tool: tc.name, args: tc.args })
+            })
+            pendingConfirms.delete(requestId)
+            if (!ok) throw new Error('用户拒绝执行该操作')
+          }
+          const out = await tool.run(tc.args, { settings, signal: ac.signal, convId })
+          if (typeof out === 'string') content = out
+          else ({ content, images } = out)
+        } catch (e) {
+          isError = true
+          content = `错误: ${(e as Error).message}`
+        }
+        await push({ role: 'tool', toolCallId: tc.id, name: tc.name, content, isError, images })
+      }
+      if (step === MAX_STEPS - 1) emit({ type: 'error', error: `已达到最大步数 ${MAX_STEPS}，自动停止` })
+    }
+    emit({ type: 'done' })
+  } catch (e) {
+    if (ac.signal.aborted) {
+      if (partial) await push({ role: 'assistant', content: partial + '\n\n*[已中断]*' })
+      emit({ type: 'done' })
+    } else {
+      emit({ type: 'error', error: (e as Error).message })
+    }
+  } finally {
+    runs.delete(convId)
+  }
+}

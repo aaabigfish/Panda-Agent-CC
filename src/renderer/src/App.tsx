@@ -1,0 +1,565 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { Attachment, ChatMessage, ConfirmRequest, ConversationMeta, ConversationPatch, Project, Settings } from '@shared/types'
+import BrowserPanel from './BrowserPanel'
+import Chat from './Chat'
+import ConfirmDialog from './ConfirmDialog'
+import ContextMenu, { type MenuEntry } from './ContextMenu'
+import { PlusIcon, SearchIcon } from './icons'
+import ProjectDialog from './ProjectDialog'
+import SearchDialog from './SearchDialog'
+import SettingsDialog from './SettingsDialog'
+
+export default function App() {
+  const [settings, setSettings] = useState<Settings | null>(null)
+  const [convs, setConvs] = useState<ConversationMeta[]>([])
+  const [activeId, setActiveId] = useState<string | null>(null)
+  const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [streaming, setStreaming] = useState('')
+  const [thinking, setThinking] = useState('')
+  const [status, setStatus] = useState('')
+  const [compactUpto, setCompactUpto] = useState(0)
+  const [running, setRunning] = useState<Set<string>>(new Set())
+  const [error, setError] = useState('')
+  const [confirms, setConfirms] = useState<{ convId: string; req: ConfirmRequest }[]>([])
+  const [showSettings, setShowSettings] = useState(false)
+  const [browserConvs, setBrowserConvs] = useState<Set<string>>(new Set())
+  // 未发送消息的新会话也需要一个 ID（用于绑定浏览器标签页），首次发送后正式成为该会话的 ID
+  const [draftId, setDraftId] = useState(() => crypto.randomUUID())
+  const [projects, setProjects] = useState<Project[]>([])
+  const [activeProjectId, setActiveProjectId] = useState<string | null>(null)
+  const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
+  const [projectDialog, setProjectDialog] = useState<{ project?: Project } | null>(null)
+  const [menu, setMenu] = useState<{ x: number; y: number; conv: ConversationMeta } | null>(null)
+  const [renamingId, setRenamingId] = useState<string | null>(null)
+  const [showArchived, setShowArchived] = useState(false)
+  const [showSearch, setShowSearch] = useState(false)
+  const activeRef = useRef<string | null>(null)
+  activeRef.current = activeId
+  const restoredRef = useRef(false)
+
+  // 置顶的排在前面，其余保持按更新时间倒序（sort 是稳定的）
+  const refreshConvs = useCallback(
+    () => window.api.listConversations().then((cs) => setConvs(cs.sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned)))),
+    []
+  )
+  const refreshProjects = useCallback(() => window.api.listProjects().then(setProjects), [])
+
+  useEffect(() => {
+    window.api.getSettings().then((s) => {
+      setSettings(s)
+      if (!s.providers.some((p) => p.apiKey)) setShowSettings(true)
+    })
+    refreshConvs()
+    window.api.listProjects().then(async (ps) => {
+      setProjects(ps)
+      // 恢复上次打开的会话 / 项目
+      const lastConvId = localStorage.getItem('lastConvId')
+      const conv = lastConvId ? await window.api.getConversation(lastConvId) : null
+      restoredRef.current = true
+      if (conv) {
+        const pid = conv.projectId && ps.some((p) => p.id === conv.projectId) ? conv.projectId : null
+        setActiveProjectId(pid)
+        setActiveId(conv.id)
+        setMessages(conv.messages)
+        setCompactUpto(conv.compact?.upto ?? 0)
+        return
+      }
+      const lastProjectId = localStorage.getItem('lastProjectId')
+      const p = ps.find((x) => x.id === lastProjectId) ?? ps[0]
+      if (p) setActiveProjectId(p.id)
+    })
+    const offEvent = window.api.onEvent((convId, e) => {
+      const isActive = convId === activeRef.current
+      if (e.type === 'text') {
+        if (isActive) {
+          setStatus('')
+          setStreaming((s) => s + e.delta)
+        }
+      } else if (e.type === 'thinking') {
+        if (isActive) {
+          setStatus('')
+          setThinking((s) => s + e.delta)
+        }
+      } else if (e.type === 'message') {
+        if (isActive) {
+          setMessages((m) => [...m, e.message])
+          if (e.message.role === 'assistant') {
+            setStreaming('')
+            setThinking('')
+          }
+        }
+      } else if (e.type === 'status') {
+        if (isActive) {
+          setStatus(e.text)
+          if (e.resetStream) {
+            setStreaming('')
+            setThinking('')
+          }
+        }
+      } else if (e.type === 'compacted') {
+        if (isActive) {
+          setStatus('')
+          setCompactUpto(e.compact.upto)
+        }
+      } else {
+        if (isActive) setStatus('')
+        setRunning((r) => {
+          const n = new Set(r)
+          n.delete(convId)
+          return n
+        })
+        if (isActive) {
+          setStreaming('')
+          setThinking('')
+          if (e.type === 'error') setError(e.error)
+        }
+        refreshConvs()
+      }
+    })
+    const offConfirm = window.api.onConfirm((convId, req) => setConfirms((c) => [...c, { convId, req }]))
+    const offShow = window.api.browser.onShow((convId) => setBrowserConvs((s) => new Set(s).add(convId)))
+    return () => {
+      offEvent()
+      offConfirm()
+      offShow()
+    }
+  }, [refreshConvs, refreshProjects])
+
+  const openConv = async (id: string | null, projectId?: string | null) => {
+    if (projectId !== undefined) setActiveProjectId(projectId)
+    setActiveId(id)
+    setStreaming('')
+    setThinking('')
+    setStatus('')
+    setError('')
+    const conv = id ? await window.api.getConversation(id) : null
+    setMessages(conv?.messages ?? [])
+    setCompactUpto(conv?.compact?.upto ?? 0)
+  }
+
+  const send = async (text: string, attachments: Attachment[]) => {
+    let id = activeId
+    if (!id) {
+      id = draftId
+      activeRef.current = id
+      setActiveId(id)
+      setDraftId(crypto.randomUUID())
+      setMessages([])
+      setCompactUpto(0)
+    }
+    setError('')
+    setStatus('')
+    // 在已归档的会话里继续对话，自动取消归档
+    if (convs.find((c) => c.id === id)?.archived) await window.api.updateConversation(id, { archived: false })
+    setRunning((r) => new Set(r).add(id!))
+    await window.api.send(id, activeProjectId ?? undefined, text, attachments.length ? attachments : undefined)
+    setTimeout(refreshConvs, 300)
+  }
+
+  const saveProject = async (p: Project) => {
+    await window.api.saveProject(p)
+    setProjectDialog(null)
+    await refreshProjects()
+    if (!projectDialog?.project) openConv(null, p.id)
+  }
+
+  const removeProject = async (p: Project) => {
+    if (!confirm(`删除项目「${p.name}」及其下所有会话？（不会删除磁盘上的文件）`)) return
+    await window.api.deleteProject(p.id)
+    if (activeProjectId === p.id) openConv(null, null)
+    refreshProjects()
+    refreshConvs()
+  }
+
+  const toggleCollapse = (id: string) =>
+    setCollapsed((c) => {
+      const n = new Set(c)
+      if (n.has(id)) n.delete(id)
+      else n.add(id)
+      return n
+    })
+
+  const projectIds = new Set(projects.map((p) => p.id))
+  const liveConvs = convs.filter((c) => !c.archived)
+  const archivedConvs = convs.filter((c) => c.archived)
+  const orphanConvs = liveConvs.filter((c) => !c.projectId || !projectIds.has(c.projectId))
+  const activeProject = projects.find((p) => p.id === activeProjectId)
+  const convKey = activeId ?? draftId
+  const browserOpen = browserConvs.has(convKey)
+
+  useEffect(() => {
+    window.api.browser.setConv(convKey)
+  }, [convKey])
+
+  useEffect(() => {
+    if (!restoredRef.current) return
+    if (activeId) localStorage.setItem('lastConvId', activeId)
+    else localStorage.removeItem('lastConvId')
+    if (activeProjectId) localStorage.setItem('lastProjectId', activeProjectId)
+    else localStorage.removeItem('lastProjectId')
+  }, [activeId, activeProjectId])
+
+  // Ctrl+K 打开搜索
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setShowSearch(true)
+      }
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
+
+  const toggleBrowser = () =>
+    setBrowserConvs((s) => {
+      const n = new Set(s)
+      if (n.has(convKey)) n.delete(convKey)
+      else n.add(convKey)
+      return n
+    })
+
+  const renderConv = (c: ConversationMeta) => (
+    <div
+      key={c.id}
+      onClick={() => openConv(c.id, c.projectId && projectIds.has(c.projectId) ? c.projectId : null)}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        setMenu({ x: e.clientX, y: e.clientY, conv: c })
+      }}
+      className={`group flex items-center rounded-lg pl-7 pr-2 py-1.5 cursor-pointer transition-colors ${
+        c.id === activeId ? 'bg-hover text-fg' : 'text-sub hover:bg-card hover:text-fg'
+      }`}
+    >
+      {renamingId === c.id ? (
+        <input
+          autoFocus
+          defaultValue={c.title}
+          onFocus={(e) => e.target.select()}
+          onClick={(e) => e.stopPropagation()}
+          onBlur={(e) => renameConv(c, e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur()
+            if (e.key === 'Escape') setRenamingId(null)
+          }}
+          className="flex-1 min-w-0 bg-bg border border-accent rounded px-1.5 -my-0.5 text-[13px] text-fg outline-none"
+        />
+      ) : (
+        <span className="flex-1 truncate text-[13px]">{c.title || '新对话'}</span>
+      )}
+      {c.pinned && !running.has(c.id) && (
+        <span className="shrink-0 ml-2 text-mute group-hover:hidden" title="已置顶">
+          <PinIcon />
+        </span>
+      )}
+      {running.has(c.id) && <Spinner />}
+      <button
+        className="hidden group-hover:block text-mute hover:text-danger ml-2 text-xs"
+        onClick={(e) => {
+          e.stopPropagation()
+          removeConv(c.id)
+        }}
+      >
+        ✕
+      </button>
+    </div>
+  )
+
+  const renderGroup = (key: string, label: string, list: ConversationMeta[], project?: Project) => {
+    const isCollapsed = collapsed.has(key)
+    const isActive = project ? activeProjectId === project.id : !activeProjectId
+    return (
+      <div key={key} className="mb-1">
+        <div
+          className={`group flex items-center rounded-lg px-2 py-1.5 cursor-pointer transition-colors hover:bg-card ${
+            isActive && !activeId ? 'bg-hover' : ''
+          }`}
+          onClick={() => toggleCollapse(key)}
+          title={project?.dirs.join('\n')}
+        >
+          <span className={`w-4 text-mute text-[9px] transition-transform ${isCollapsed ? '' : 'rotate-90'}`}>▶</span>
+          <span className={`flex-1 truncate text-[13px] font-medium ${isActive ? 'text-fg' : 'text-sub'}`}>{label}</span>
+          {/* 折叠时，组内有会话在运行也要能看到 */}
+          {isCollapsed && list.some((c) => running.has(c.id)) && <Spinner />}
+          <span className="hidden group-hover:flex items-center gap-1.5 text-mute">
+            <button
+              className="flex items-center hover:text-accent"
+              title="新会话"
+              onClick={(e) => {
+                e.stopPropagation()
+                setCollapsed((c) => {
+                  const n = new Set(c)
+                  n.delete(key)
+                  return n
+                })
+                openConv(null, project?.id ?? null)
+              }}
+            >
+              <PlusIcon size={13} />
+            </button>
+            {project && (
+              <>
+                <button
+                  className="hover:text-accent"
+                  title="编辑项目"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setProjectDialog({ project })
+                  }}
+                >
+                  ⚙
+                </button>
+                <button
+                  className="hover:text-danger"
+                  title="删除项目"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    removeProject(project)
+                  }}
+                >
+                  ✕
+                </button>
+              </>
+            )}
+          </span>
+        </div>
+        {!isCollapsed && (
+          <div className="space-y-0.5">
+            {list.map(renderConv)}
+            {!list.length && <div className="pl-7 py-1 text-[12px] text-mute">暂无会话</div>}
+          </div>
+        )}
+      </div>
+    )
+  }
+
+  const removeConv = async (id: string) => {
+    if (!confirm('删除该会话？')) return
+    await window.api.deleteConversation(id)
+    if (id === activeId) openConv(null)
+    refreshConvs()
+  }
+
+  const renameConv = async (c: ConversationMeta, title: string) => {
+    setRenamingId(null)
+    title = title.trim()
+    if (!title || title === c.title) return
+    await window.api.updateConversation(c.id, { title })
+    refreshConvs()
+  }
+
+  const patchConv = async (c: ConversationMeta, patch: ConversationPatch) => {
+    await window.api.updateConversation(c.id, patch)
+    refreshConvs()
+  }
+
+  // 会话主目录：项目会话取项目第一个目录，未归类会话取全局工作目录
+  const convDir = (c: ConversationMeta) => {
+    const project = projects.find((p) => p.id === c.projectId)
+    const dir = project ? project.dirs[0] : settings?.allowedDirs[0]
+    if (!dir) alert('该会话没有配置工作目录')
+    return dir
+  }
+
+  const openConvDir = async (c: ConversationMeta, how: 'explorer' | 'terminal') => {
+    const dir = convDir(c)
+    if (!dir) return
+    const err = how === 'explorer' ? await window.api.openPath(dir) : await window.api.openTerminal(dir)
+    if (err) alert(`打开失败：${err}`)
+  }
+
+  const moveConv = async (c: ConversationMeta, projectId: string | null) => {
+    await patchConv(c, { projectId: projectId ?? undefined })
+    // 当前会话跟着切到新项目
+    if (c.id === activeId) setActiveProjectId(projectId)
+  }
+
+  const archiveConv = async (c: ConversationMeta, archived: boolean) => {
+    await patchConv(c, { archived, pinned: archived ? false : c.pinned })
+    if (archived && c.id === activeId) openConv(null, c.projectId && projectIds.has(c.projectId) ? c.projectId : null)
+  }
+
+  const convMenu = (c: ConversationMeta): MenuEntry[] => {
+    const busy = running.has(c.id)
+    const inProject = c.projectId && projectIds.has(c.projectId) ? c.projectId : null
+    if (c.archived)
+      return [
+        { label: '取消归档', shortcut: 'a', onClick: () => archiveConv(c, false) },
+        { label: '重命名', shortcut: 'r', onClick: () => setRenamingId(c.id) },
+        'separator',
+        { label: '删除', shortcut: 'Backspace', danger: true, onClick: () => removeConv(c.id) }
+      ]
+    return [
+      {
+        label: '打开方式',
+        submenu: [
+          { label: '文件资源管理器', onClick: () => openConvDir(c, 'explorer') },
+          { label: 'Windows Terminal', onClick: () => openConvDir(c, 'terminal') }
+        ]
+      },
+      { label: c.pinned ? '取消置顶' : '置顶', shortcut: 'p', onClick: () => patchConv(c, { pinned: !c.pinned }) },
+      { label: '重命名', shortcut: 'r', onClick: () => setRenamingId(c.id) },
+      'separator',
+      {
+        label: '移动',
+        // 运行中切换项目会改变可访问目录，等结束后再移动
+        disabled: busy,
+        submenu: [
+          ...projects.map((p) => ({ label: p.name, checked: inProject === p.id, disabled: inProject === p.id, onClick: () => moveConv(c, p.id) })),
+          ...(projects.length ? ['separator' as const] : []),
+          { label: '未归类会话', checked: !inProject, disabled: !inProject, onClick: () => moveConv(c, null) }
+        ]
+      },
+      'separator',
+      { label: '归档', shortcut: 'a', disabled: busy, onClick: () => archiveConv(c, true) },
+      { label: '删除', shortcut: 'Backspace', danger: true, onClick: () => removeConv(c.id) }
+    ]
+  }
+
+  const saveSettings = async (s: Settings) => {
+    await window.api.saveSettings(s)
+    setSettings(s)
+  }
+
+  const answerConfirm = async (ok: boolean, always = false) => {
+    const cur = confirms[0]
+    if (!cur) return
+    if (always && settings) {
+      await saveSettings({ ...settings, toolPermissions: { ...settings.toolPermissions, [cur.req.tool]: 'auto' } })
+    }
+    await window.api.confirm(cur.req.requestId, ok)
+    setConfirms((c) => c.slice(1))
+  }
+
+  if (!settings) return null
+
+  return (
+    <div className="flex h-full">
+      <aside className="w-64 shrink-0 bg-panel border-r border-line flex flex-col">
+        <div className="drag h-10 px-4 mt-1 mb-1 flex items-center gap-2.5">
+          <span className="w-7 h-7 rounded-lg bg-accent text-white text-[11px] font-bold flex items-center justify-center">PA</span>
+          <span className="font-serif text-[17px] tracking-tight">Panda Agent</span>
+        </div>
+        <div className="px-2">
+          <button
+            className="w-full flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] text-fg hover:bg-card transition-colors"
+            onClick={() => setProjectDialog({})}
+          >
+            <span className="w-5 h-5 rounded-full bg-accent text-white flex items-center justify-center">
+              <PlusIcon size={12} stroke={2.5} />
+            </span>
+            新建项目
+          </button>
+          <button
+            className="mt-0.5 w-full flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] text-sub hover:bg-card hover:text-fg transition-colors"
+            onClick={() => setShowSearch(true)}
+          >
+            <span className="w-5 flex justify-center">
+              <SearchIcon size={15} />
+            </span>
+            <span className="flex-1 text-left">搜索</span>
+            <span className="text-[11px] text-mute">Ctrl K</span>
+          </button>
+        </div>
+        <div className="px-4 mt-4 mb-1 text-[11px] text-mute">项目</div>
+        <div className="flex-1 overflow-y-auto px-2">
+          {projects.map((p) =>
+            renderGroup(
+              p.id,
+              p.name,
+              liveConvs.filter((c) => c.projectId === p.id),
+              p
+            )
+          )}
+          {(orphanConvs.length > 0 || !projects.length) && renderGroup('__none__', '未归类会话', orphanConvs)}
+          {archivedConvs.length > 0 && (
+            <div className="mt-3 mb-2">
+              <div
+                className="flex items-center rounded-lg px-2 py-1.5 cursor-pointer text-mute hover:bg-card hover:text-sub transition-colors"
+                onClick={() => setShowArchived((v) => !v)}
+              >
+                <span className={`w-4 text-[9px] transition-transform ${showArchived ? 'rotate-90' : ''}`}>▶</span>
+                <span className="flex-1 text-[12px]">已归档 · {archivedConvs.length}</span>
+              </div>
+              {showArchived && <div className="space-y-0.5 opacity-70">{archivedConvs.map(renderConv)}</div>}
+            </div>
+          )}
+        </div>
+        <div className="p-2 border-t border-line">
+          <button
+            className="w-full flex items-center gap-2.5 rounded-lg px-2 py-2 text-[13px] text-sub hover:bg-card hover:text-fg transition-colors"
+            onClick={() => setShowSettings(true)}
+          >
+            <span className="w-5 text-center text-base leading-none">⚙</span>
+            设置
+          </button>
+        </div>
+      </aside>
+
+      <Chat
+        settings={settings}
+        project={activeProject}
+        onEditProject={() => activeProject && setProjectDialog({ project: activeProject })}
+        onSettingsChange={saveSettings}
+        messages={messages}
+        streaming={streaming}
+        thinking={thinking}
+        status={status}
+        compactUpto={compactUpto}
+        running={!!activeId && running.has(activeId)}
+        error={error}
+        onSend={send}
+        onStop={() => activeId && window.api.stop(activeId)}
+        browserOpen={browserOpen}
+        onToggleBrowser={toggleBrowser}
+      />
+
+      {browserOpen && (
+        <BrowserPanel convId={convKey} hidden={!!confirms[0] || showSettings || !!projectDialog || showSearch} onClose={toggleBrowser} />
+      )}
+
+      {showSearch && (
+        <SearchDialog
+          convs={convs}
+          projects={projects}
+          onClose={() => setShowSearch(false)}
+          onOpen={(c) => {
+            setShowSearch(false)
+            openConv(c.id, c.projectId && projectIds.has(c.projectId) ? c.projectId : null)
+          }}
+        />
+      )}
+
+      {confirms[0] && <ConfirmDialog req={confirms[0].req} onAnswer={answerConfirm} />}
+      {projectDialog && (
+        <ProjectDialog project={projectDialog.project} onSave={saveProject} onClose={() => setProjectDialog(null)} />
+      )}
+      {showSettings && <SettingsDialog settings={settings} onSave={saveSettings} onClose={() => setShowSettings(false)} />}
+      {menu && (
+        <ContextMenu
+          x={menu.x}
+          y={menu.y}
+          onClose={() => setMenu(null)}
+          items={convMenu(menu.conv)}
+        />
+      )}
+    </div>
+  )
+}
+
+function PinIcon() {
+  return (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 17v5M9 3h6l-1 6 4 4H6l4-4-1-6z" />
+    </svg>
+  )
+}
+
+function Spinner() {
+  return (
+    <span
+      title="运行中"
+      className="shrink-0 ml-2 w-3.5 h-3.5 rounded-full border-2 border-accent/25 border-t-accent animate-spin"
+    />
+  )
+}

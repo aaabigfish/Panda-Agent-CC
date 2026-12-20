@@ -1,0 +1,60 @@
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
+import type { AgentEvent, Attachment, BrowserState, ConfirmRequest, Project, Rect, Settings } from '@shared/types'
+
+const api = {
+  getSettings: () => ipcRenderer.invoke('settings:get'),
+  saveSettings: (s: Settings) => ipcRenderer.invoke('settings:save', s),
+  listTools: () => ipcRenderer.invoke('tools:list'),
+  mcpStatus: () => ipcRenderer.invoke('mcp:status'),
+  mcpReload: () => ipcRenderer.invoke('mcp:reload'),
+  listConversations: () => ipcRenderer.invoke('conv:list'),
+  searchConversations: (q: string) => ipcRenderer.invoke('conv:search', q),
+  getConversation: (id: string) => ipcRenderer.invoke('conv:get', id),
+  deleteConversation: (id: string) => ipcRenderer.invoke('conv:delete', id),
+  updateConversation: (id: string, patch: unknown) => ipcRenderer.invoke('conv:update', id, patch),
+  openPath: (path: string) => ipcRenderer.invoke('shell:openPath', path),
+  openTerminal: (dir: string) => ipcRenderer.invoke('shell:openTerminal', dir),
+  listProjects: () => ipcRenderer.invoke('project:list'),
+  saveProject: (p: Project) => ipcRenderer.invoke('project:save', p),
+  deleteProject: (id: string) => ipcRenderer.invoke('project:delete', id),
+  send: (convId: string, projectId: string | undefined, text: string, attachments?: Attachment[]) =>
+    ipcRenderer.invoke('agent:send', convId, projectId, text, attachments),
+  stop: (convId: string) => ipcRenderer.invoke('agent:stop', convId),
+  confirm: (requestId: string, ok: boolean) => ipcRenderer.invoke('agent:confirm-response', requestId, ok),
+  pickDir: () => ipcRenderer.invoke('dialog:pickDir'),
+  pickFile: () => ipcRenderer.invoke('dialog:pickFile'),
+  browser: {
+    getState: (convId: string) => ipcRenderer.invoke('browser:state', convId),
+    setBounds: (r: Rect | null) => ipcRenderer.invoke('browser:bounds', r),
+    setConv: (convId: string | null) => ipcRenderer.invoke('browser:setConv', convId),
+    newTab: (convId: string, url?: string) => ipcRenderer.invoke('browser:new', convId, url),
+    closeTab: (id: number) => ipcRenderer.invoke('browser:close', id),
+    activate: (id: number) => ipcRenderer.invoke('browser:activate', id),
+    navigate: (id: number, url: string) => ipcRenderer.invoke('browser:navigate', id, url),
+    nav: (id: number, action: string) => ipcRenderer.invoke('browser:nav', id, action),
+    onState: (cb: (s: BrowserState) => void) => {
+      const h = (_: IpcRendererEvent, s: BrowserState) => cb(s)
+      ipcRenderer.on('browser:state', h)
+      return () => ipcRenderer.removeListener('browser:state', h)
+    },
+    onShow: (cb: (convId: string) => void) => {
+      const h = (_: IpcRendererEvent, convId: string) => cb(convId)
+      ipcRenderer.on('browser:show', h)
+      return () => ipcRenderer.removeListener('browser:show', h)
+    }
+  },
+  onEvent: (cb: (convId: string, e: AgentEvent) => void) => {
+    const h = (_: IpcRendererEvent, convId: string, e: AgentEvent) => cb(convId, e)
+    ipcRenderer.on('agent:event', h)
+    return () => ipcRenderer.removeListener('agent:event', h)
+  },
+  onConfirm: (cb: (convId: string, r: ConfirmRequest) => void) => {
+    const h = (_: IpcRendererEvent, convId: string, r: ConfirmRequest) => cb(convId, r)
+    ipcRenderer.on('agent:confirm', h)
+    return () => ipcRenderer.removeListener('agent:confirm', h)
+  }
+}
+
+export type Api = typeof api
+
+contextBridge.exposeInMainWorld('api', api)

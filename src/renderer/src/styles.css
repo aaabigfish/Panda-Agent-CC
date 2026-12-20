@@ -1,0 +1,216 @@
+@import 'tailwindcss';
+
+/* 对齐 Claude Desktop 暗色主题：暖灰底 + Claude 橙 */
+@theme {
+  --color-bg: #262624;
+  --color-panel: #1f1e1d;
+  --color-card: #30302e;
+  --color-hover: #3a3936;
+  --color-line: #3a3935;
+  --color-fg: #f5f4ef;
+  --color-sub: #c2c0b6;
+  --color-mute: #9c9a92;
+  --color-accent: #d97757;
+  --color-accent-hover: #c6613f;
+  --color-success: #8fb573;
+  --color-danger: #e5736a;
+  --color-warning: #e0b45a;
+  --color-code: #1c1b1a;
+  --font-serif: 'Tiempos Text', Georgia, 'Source Han Serif SC', 'Noto Serif SC', 'Microsoft YaHei UI', 'Microsoft YaHei', serif;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-fg);
+  font-family: 'Segoe UI', 'Microsoft YaHei UI', 'Microsoft YaHei', system-ui, sans-serif;
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: rgba(217, 119, 87, 0.35);
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #4a4945;
+  border-radius: 6px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #5a5954;
+  background-clip: content-box;
+}
+
+/* 无边框窗口：可拖动区域，其中的可交互元素需排除 */
+.drag {
+  -webkit-app-region: drag;
+}
+.drag button,
+.drag input,
+.drag a,
+.no-drag {
+  -webkit-app-region: no-drag;
+}
+
+.input {
+  width: 100%;
+  background: var(--color-panel);
+  border: 1px solid var(--color-line);
+  border-radius: 8px;
+  padding: 7px 11px;
+  color: var(--color-fg);
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.input:focus {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px rgba(217, 119, 87, 0.15);
+}
+.btn {
+  padding: 6px 14px;
+  border-radius: 8px;
+  background: transparent;
+  border: 1px solid var(--color-line);
+  color: var(--color-fg);
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.btn:hover {
+  background: var(--color-hover);
+}
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.btn-primary {
+  background: var(--color-accent);
+  border-color: var(--color-accent);
+  color: white;
+}
+.btn-primary:hover {
+  background: var(--color-accent-hover);
+  border-color: var(--color-accent-hover);
+}
+.btn-danger {
+  color: var(--color-danger);
+}
+.btn-danger:hover {
+  background: rgba(229, 115, 106, 0.12);
+  border-color: rgba(229, 115, 106, 0.4);
+}
+
+/* AI 回复：衬线正文，对齐 Claude */
+.markdown {
+  font-family: var(--font-serif);
+  font-size: 15.5px;
+  line-height: 1.75;
+  color: var(--color-fg);
+  word-break: break-word;
+}
+.markdown p,
+.markdown ul,
+.markdown ol,
+.markdown pre,
+.markdown table,
+.markdown blockquote {
+  margin: 0.7em 0;
+}
+.markdown > :first-child {
+  margin-top: 0;
+}
+.markdown ul {
+  list-style: disc;
+  padding-left: 1.5em;
+}
+.markdown ol {
+  list-style: decimal;
+  padding-left: 1.5em;
+}
+.markdown li {
+  margin: 0.25em 0;
+}
+.markdown h1,
+.markdown h2,
+.markdown h3 {
+  font-weight: 600;
+  margin: 1.1em 0 0.45em;
+}
+.markdown h1 {
+  font-size: 1.45em;
+}
+.markdown h2 {
+  font-size: 1.25em;
+}
+.markdown h3 {
+  font-size: 1.1em;
+}
+.markdown strong {
+  font-weight: 600;
+}
+.markdown a {
+  color: var(--color-accent);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.markdown hr {
+  border: 0;
+  border-top: 1px solid var(--color-line);
+  margin: 1.2em 0;
+}
+.markdown code {
+  font-family: 'Cascadia Code', Consolas, monospace;
+  font-size: 0.85em;
+  background: rgba(255, 255, 255, 0.07);
+  color: #e8a68c;
+  padding: 0.12em 0.38em;
+  border-radius: 5px;
+}
+.markdown pre {
+  background: var(--color-code);
+  border: 1px solid var(--color-line);
+  border-radius: 10px;
+  padding: 14px 16px;
+  overflow-x: auto;
+  line-height: 1.55;
+}
+.markdown pre code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  font-size: 13px;
+}
+.markdown pre code.hljs {
+  background: transparent;
+  padding: 0;
+}
+.markdown table {
+  border-collapse: collapse;
+  font-family: 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+  font-size: 13.5px;
+}
+.markdown th,
+.markdown td {
+  border: 1px solid var(--color-line);
+  padding: 6px 12px;
+}
+.markdown th {
+  background: rgba(255, 255, 255, 0.04);
+  font-weight: 600;
+}
+.markdown blockquote {
+  border-left: 3px solid var(--color-accent);
+  padding-left: 14px;
+  color: var(--color-sub);
+}

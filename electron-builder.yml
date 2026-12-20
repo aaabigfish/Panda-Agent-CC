@@ -1,0 +1,22 @@
+appId: com.panda.agentcc
+productName: Panda Agent CC
+directories:
+  buildResources: build
+files:
+  - '!**/.vscode/*'
+  - '!src/*'
+  - '!electron.vite.config.*'
+  - '!{.npmrc,tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
+win:
+  executableName: panda-agent-cc
+  target: nsis
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  shortcutName: Panda Agent CC
+npmRebuild: false
+publish:
+  provider: github
+  owner: aaabigfish
+  repo: Panda-Agent-CC
+  releaseType: release

@@ -1,0 +1,271 @@
+# Panda Agent CC 开发交接文档
+
+> 用途：在新会话里继续开发时，先让 AI 读这个文件。
+
+## 1. 项目目标
+
+这是一个类似 Claude Desktop 的 Windows 桌面应用，只给我个人用。
+
+原始需求：
+
+1. 对话框
+2. 设置（导入 LLM API Key 等）
+3. 能打开浏览器；LLM 可以读取浏览器里打开的内容，并能操作浏览器和我的鼠标键盘
+4. 能 SSH 到云服务器，自动跑脚本
+5. 能直接操作电脑上的目录和文件（读取、写入、删除）
+6. 应用名：Panda Agent CC
+
+## 2. 分阶段计划
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| MVP | 对话、设置、本地文件与命令、SSH/SFTP、权限确认、会话存储、token 统计 | 已在本机验证 |
+| 第二阶段 | 内置浏览器（右侧分栏、多标签页、登录态持久化）+ 浏览器工具：读取页面、截图（以图片发给 LLM）、点击、输入、按键、执行 JS、Console | 已实测 |
+| 第三阶段 | MCP 支持（stdio / streamable http / sse）；Computer Use（PowerShell + Win32 SendInput 控制鼠标键盘，desktopCapturer 截屏） | 代码已写完，typecheck/build 通过，驱动已单测，**待用户端到端实测** |
+
+## 3. 技术栈
+
+- Electron 33 + electron-vite 2 + React 18 + TypeScript 5.7
+- Tailwind v4：通过 `@tailwindcss/vite` 接入，主题色在 `styles.css` 里用 `@theme` 定义，视觉上对齐 Claude Desktop 暗色主题（暖灰底 `#262624`、Claude 橙 `#d97757`、AI 回复用衬线字体）。新增颜色请用语义变量：`bg/panel/card/hover/line/fg/sub/mute/accent/success/danger/warning/code`，不要再写 `red-400` 这类硬编码颜色；按钮类有 `.btn`、`.btn-primary`、`.btn-danger`
+- 启动恢复：`App.tsx` 用渲染进程 localStorage 记 `lastConvId` / `lastProjectId`，启动时优先恢复上次会话（含所属项目），会话已删则回退到上次项目；`restoredRef` 保证恢复完成前不会覆盖已存的值
+- LLM：
+  - `@anthropic-ai/sdk`，用 `messages.stream`
+  - `openai` SDK，用于 OpenAI 兼容接口（可接 DeepSeek 等）
+  - 两者都支持流式输出和工具调用
+- SSH：`ssh2`，带连接池，支持 exec 和 SFTP 的 fastPut / fastGet
+- Markdown 渲染：react-markdown + remark-gfm + rehype-highlight + highlight.js（github-dark 主题）
+- 打包：electron-builder，生成 NSIS 安装程序（`oneClick: false`，`npmRebuild: false`）
+- 会话用 JSON 文件存储，不用 SQLite，避免编译原生模块
+
+## 4. 目录结构
+
+```text
+panda-agent-cc/
+├─ package.json            # scripts: dev / build / preview / typecheck / dist
+├─ .npmrc                  # electron / electron-builder 镜像指向 npmmirror
+├─ electron.vite.config.ts # main / preload / renderer 都配置了 @shared 别名，指向 src/shared
+├─ electron-builder.yml    # appId com.panda.agentcc
+├─ tsconfig.json / tsconfig.node.json / tsconfig.web.json
+└─ src/
+   ├─ shared/types.ts      # 主进程和渲染进程共用的类型
+   ├─ main/
+   │  ├─ index.ts          # 创建窗口、注册 IPC
+   │  ├─ settings.ts       # 设置读写，敏感字段加密
+   │  ├─ store.ts          # 会话的 JSON 存储
+   │  ├─ agent.ts          # Agent Loop
+   │  ├─ browser.ts        # 内置浏览器管理器（WebContentsView 标签页）
+   │  ├─ computer.ts       # Computer Use 驱动（常驻 PowerShell + SendInput、截屏）
+   │  ├─ mcp.ts            # MCP 客户端连接管理、动态工具
+   │  ├─ llm/index.ts      # callLLM，统一 Anthropic 和 OpenAI 两种接口
+   │  └─ tools/
+   │     ├─ types.ts       # ToolDef、truncate
+   │     ├─ index.ts       # 工具注册、permissionOf
+   │     ├─ fs.ts          # fs_list / fs_read / fs_write / fs_edit / fs_delete
+   │     ├─ shell.ts       # shell_exec
+   │     ├─ ssh.ts         # ssh_list_hosts / ssh_exec / sftp_upload / sftp_download
+   │     ├─ browser.ts     # browser_* 工具
+   │     └─ computer.ts    # computer_* 工具
+   ├─ preload/
+   │  ├─ index.ts          # 通过 contextBridge 暴露 window.api
+   │  └─ index.d.ts
+   └─ renderer/
+      ├─ index.html        # 带 CSP
+      └─ src/
+         ├─ main.tsx
+         ├─ styles.css
+         ├─ App.tsx        # 侧边栏、会话列表、事件订阅、确认队列
+         ├─ Chat.tsx       # 模型切换、消息列表、ToolCard、输入框
+         ├─ BrowserPanel.tsx  # 右侧浏览器分栏：标签栏、地址栏、占位 div
+         ├─ ConfirmDialog.tsx
+         └─ SettingsDialog.tsx  # 标签页：模型 / 工作目录 / SSH 主机 / MCP / 工具权限
+```
+
+## 5. 关键设计
+
+### 类型（src/shared/types.ts）
+
+- `ProviderConfig { id, name, type: 'anthropic'|'openai', baseURL?, apiKey, models[] }`
+- `SshHost { id, name, host, port, username, authType: 'key'|'password', privateKeyPath?, passphrase?, password? }`
+- `PermissionMode = 'auto' | 'ask' | 'deny'`
+- `Settings { providers, activeProviderId, activeModel, systemPrompt, maxTokens, allowedDirs, sshHosts, toolPermissions }`
+- `ChatMessage`：联合类型，分三种
+  - `user`
+  - `assistant`（可带 `toolCalls`）
+  - `tool`（含 `toolCallId`、`name`、`content`、`isError?`）
+- `AgentEvent`：`text` / `message` / `done` / `error`
+- `ConfirmRequest { requestId, tool, args }`
+- `ToolInfo { name, description, dangerous, group }`（group：`内置` 或 `MCP: 服务器名`）
+- `Settings.mcpConfig`：MCP 配置 JSON 文本（整体加密存储）
+- `McpServerStatus { name, state: 'connecting'|'connected'|'error'|'disabled', error?, tools[] }`
+
+### 安全
+
+- 用 Electron `safeStorage`（Windows DPAPI）加密 API Key、SSH 密码和私钥口令。密文以 `enc:` 前缀加 base64 存储。
+- 文件工具只能访问白名单目录（`checkPath`，Windows 下比较路径不区分大小写）。
+- 删除时用 `shell.trashItem` 移入回收站；不允许删除工作目录根本身。
+- 每个工具的权限可设为 auto / ask / deny。未单独设置时，危险工具默认 ask，其余默认 auto。确认弹窗里可以选“始终允许此工具”。
+- 窗口开启 `contextIsolation: true`。
+
+### Agent Loop（src/main/agent.ts）
+
+- 最多 50 步，用 AbortController 实现中断。
+- 中断时，已经流式输出的文本会追加 `*[已中断]*` 后保存。
+- `sanitize()` 会给缺少结果的 tool call 补一条“(已取消)”，避免 API 报错。
+- 系统提示词末尾自动追加环境信息：Windows/PowerShell、当前时间、允许的目录、SSH 主机列表。
+- IPC 事件：
+  - `agent:event`，参数为 convId 和 AgentEvent
+  - `agent:confirm`，参数为 convId 和 ConfirmRequest
+
+### LLM（src/main/llm/index.ts）
+
+- Anthropic：连续的多条 tool_result 合并成一条 user 消息。
+- OpenAI：流式返回的 tool_calls 按 index 累积参数；参数 JSON 解析失败时，原文放进 `_invalid_json`。
+- Token 用量：每次 LLM 调用的 usage 存在对应 assistant 消息的 `usage` 字段（OpenAI 需 `stream_options.include_usage`）；Chat.tsx 按“用户消息到下一条用户消息”汇总为一次任务，在任务末尾显示。
+
+### 工具细节
+
+- `fs_list`：depth 最大 6，最多返回 1000 条；跳过 node_modules、.git、out、dist、.next、target、cache、artifacts。
+- `fs_read`：输出带行号，支持 offset / limit。
+- `fs_edit`：要求 `old_str` 在文件中唯一。
+- `shell_exec`：
+  - 通过 `powershell.exe -NoProfile -NonInteractive` 执行，输出设为 UTF-8
+  - 默认超时 120 秒；超时或中断时用 `taskkill /T /F` 结束整个进程树
+- `ssh_exec`：默认超时 300 秒；连接池按主机 id 复用连接；`findHost` 可按 name、id 或 host 匹配。
+- 工具输出超过 30000 字符时截断，保留首尾。
+
+### 内置浏览器（src/main/browser.ts + tools/browser.ts）
+
+- 每个标签页是一个 `WebContentsView`，`addChildView` 叠在主窗口上；标签 id = `webContents.id`。
+- **标签页按会话隔离**：Tab 带 `convId`；`activeByConv: Map<convId, tabId>` 记录各会话的激活标签；`currentConv` 是界面当前会话（渲染进程切换会话时调 `browser:setConv`），`layout()` 只显示当前会话的激活标签。后台会话的标签页继续运行，可被该会话的 Agent 读取/操作；截图用 `capture()`，后台会话走 `capturePage(undefined, { stayHidden: true })`。删除会话/项目时 `closeConv` 关闭其标签页。标签页只在内存中，重启不保留；登录态（同一 partition）所有会话共享。
+- 新会话在发第一条消息前就有一个 `draftId`（App.tsx），用于绑定浏览器；首次发送后它就成为会话 ID。
+- 入口：输入框底部 `+` 右侧的 Chrome 图标按钮（模型选择左侧），开关状态按会话记录（App `browserConvs`）。
+- 渲染进程 `BrowserPanel` 里的占位 div 用 ResizeObserver 把 bounds 发给主进程（`browser:bounds`）。WebContentsView 总在 DOM 之上，所以弹窗（确认/设置）或拖动分栏时传 `null` 隐藏视图。
+- Session：`persist:browser`，登录态保存在 `%APPDATA%\Panda Agent CC\Partitions\browser`，重启后保留。UA 改成标准 Chrome UA。
+- 谷歌登录：Chrome UA 会被谷歌判定为“不安全的浏览器”，因此只对 `accounts.google.com` 伪装成 Firefox：
+  - `onBeforeSendHeaders` 删除 `sec-ch-ua*` 请求头，并替换 UA。
+  - `did-start-navigation` 中按 URL 调用 `setUserAgent`，保证页面内 `navigator.userAgent` 与请求头一致。
+  - 如果弹出“Windows 安全密钥”，那是 Passkey 流程：点取消，再选“尝试其他方式”→“输入密码”。
+- `window.open` 转为新标签页；console 日志每个标签最多保留 300 条。
+- LLM 调用 `browser_open` / `browser_screenshot` 时若面板没打开，主进程发 `browser:show(convId)` 让渲染进程打开该会话的面板。工具通过 `ToolContext.convId` 只操作本会话的标签页。
+- 工具：`browser_tabs`、`browser_open`、`browser_nav`、`browser_read`（给可交互元素编号 `[n]`，即 `data-panda-ref`）、`browser_screenshot`、`browser_click`、`browser_type`、`browser_press`、`browser_eval`、`browser_console`。click/type/press/eval 为危险工具，默认 ask。
+- 截图：`capturePage` → 缩放到宽 ≤1280 → JPEG(75) → base64，放在 tool 消息的 `images` 字段。
+  - Anthropic：tool_result 的 content 为 `[text, image]` 数组。
+  - OpenAI：tool 消息只能是文本，所以在这批 tool 消息后追加一条带 `image_url` 的 user 消息。
+  - 只发送最近 3 张截图（`keepRecentImages`），更早的替换为文字占位。
+- 系统提示词的环境信息里会列出本会话的浏览器标签页，方便 LLM 理解“我打开的页面”。
+
+### Computer Use（src/main/computer.ts + tools/computer.ts）
+
+- 不用 nut.js（原生依赖，与 `npmRebuild: false` 冲突）。改为常驻 `powershell.exe`，启动时 Add-Type 编译一段 C#，调用 Win32 `SendInput` / `SetCursorPos`，并 `SetProcessDPIAware`。
+- 协议：stdin 每行一条命令，字段以 `\t` 分隔；stdout 回 `OK x,y`（当前光标）或 `ERR msg`。脚本设置了 UTF-8 输出、`$ProgressPreference='SilentlyContinue'`，异常取最内层 InnerException。
+- 截屏：`desktopCapturer` 抓主显示器，缩放到 1280x800 以内，JPEG。LLM 用截图坐标，驱动内换算为物理像素（物理 = 截图坐标 / k）。**只支持主显示器**。
+- 工具：`computer_screenshot`（auto）、`computer_click`（button、count 1–3）、`computer_move`、`computer_drag`、`computer_scroll`（dy/dx）、`computer_type`（Unicode 输入，支持中文）、`computer_key`（如 `ctrl+c`、`alt+tab`）。除截图外均为危险工具，默认 ask。
+- 操作类工具默认 `screenshot: true`：执行后等 600ms 自动截图返回，减少一轮调用。
+- 系统提示词写明截图坐标系，并要求网页任务优先用 browser_*。
+- 限制：无法操作以管理员权限运行的窗口（UIPI）；锁屏/UAC 安全桌面下无效。
+- 退出时 `stopDriver()`。
+
+### MCP（src/main/mcp.ts）
+
+- 依赖 `@modelcontextprotocol/sdk`（纯 JS，CJS require 正常）。
+- 配置兼容 Claude Desktop：`{ "mcpServers": { name: { command, args, env, cwd } | { url, type?: 'http'|'sse', headers } , disabled? } }`。
+  - stdio：`StdioClientTransport`，env 合并 `process.env`，stderr 收集后拼进错误信息。
+  - 有 url 时默认 Streamable HTTP，`type: "sse"` 用 SSE；HTTP 类走 `proxyFetch`（系统代理）。
+- 工具名 `mcp__{server}__{tool}`（非法字符替换，截断 64 字符），全部 dangerous=true（默认 ask）。结果：text → 文本，image → images，resource 转文字，`isError` 时抛错。调用超时 300 秒。
+- `reloadMcp(text)`：关闭旧连接 → `++gen` 防竞态 → 并行连接；JSON 错误显示为“(配置)”错误项。启动时、保存设置（mcpConfig 变化）时、点“保存并连接”时重载。退出时 `closeMcp()`。
+- 工具注册为动态：`tools/index.ts` 的 `getTools()` = 内置 + `mcpTools()`；`findTool`、`toolInfos`（带 group）。系统提示词列出已连接服务器。
+- 设置页 MCP 标签：JSON 编辑（blur 校验）、填入示例、保存并连接、每秒轮询状态卡片（状态/错误/工具列表）。工具权限页按 group 分组。
+
+### 附件上传（renderer/src/attachments.ts + Chat.tsx + llm/index.ts）
+
+- 入口：输入框左下角 `+` 按钮（支持多选，右侧是模型切换下拉）、拖拽到聊天区、在输入框里粘贴（如截图）。只有附件、没有文字时也可以发送。
+- `Attachment { name, kind: 'image'|'pdf'|'text', mediaType, data, size }`，保存在 user 消息的 `attachments` 中，会随会话 JSON 持久化。
+- 分类与限制：
+  - 图片：png/jpg/gif/webp/bmp。长边 >2048 或体积 >3.5MB 时用 canvas 缩放并转 JPEG。
+  - PDF：≤20MB，以 base64 存储。
+  - 文本/代码：按扩展名白名单或 `text/*` 判断，≤1MB；含 `\0` 的文件视为二进制并拒绝。
+- 发给 LLM 的格式：
+  - 文本附件拼成 `<file name="...">内容</file>`，放进用户消息正文。
+  - Anthropic：图片用 `image` block，PDF 用 `document` block。
+  - OpenAI：图片用 `image_url`（data URL），PDF 用 `{type:'file'}`（需要模型支持）。
+  - 消息里没有二进制附件时，content 仍是纯字符串，以兼容 DeepSeek 等模型。
+- 不支持视觉的模型（例如 DeepSeek）收到图片或 PDF 会报错。
+- 主窗口的 `will-navigate` 会拦截 `file:` 跳转，避免把文件拖到非聊天区域时整页被替换。
+
+### 项目（Project）
+
+- 类型：`Project { id, name, dirs, createdAt }`，`dirs[0]` 为主目录。`Conversation` / `ConversationMeta` 带可选 `projectId`。
+- 侧栏是项目树：顶部“+ 新建项目”（ProjectDialog.tsx，选目录后默认用目录名作项目名）；项目行 hover 显示 `+` 新会话、`⚙` 编辑、`✕` 删除（同时删除其下会话，不动磁盘文件）。
+- 没有 projectId 或项目已不存在的旧会话归入“未归类会话”，使用设置里的全局工作目录。
+- 实现方式：`runAgent(win, convId, projectId, ...)` 中把 settings 覆盖为 `{...globalSettings, allowedDirs: project.dirs}`，所以 fs/shell 工具代码无需改动；系统提示词会写明项目名和主目录。
+- 会话的 projectId 只在首次创建时写入；前端 `activeProjectId` 随打开的会话切换，启动时默认选中第一个项目。
+
+### IPC 列表（src/main/index.ts）
+
+- 设置：`settings:get`、`settings:save`
+- 工具：`tools:list`
+- MCP：`mcp:status`、`mcp:reload`
+- 会话：`conv:list`、`conv:get`、`conv:delete`
+- 项目：`project:list`、`project:save`、`project:delete`
+- Agent：`agent:send(convId, projectId, text, attachments)`、`agent:stop`、`agent:confirm-response`
+- 对话框：`dialog:pickDir`、`dialog:pickFile`
+- 浏览器：`browser:state(convId)`、`browser:bounds`、`browser:setConv(convId)`、`browser:new(convId, url?)`、`browser:close`、`browser:activate`、`browser:navigate`、`browser:nav`；主进程推送 `browser:state`（带 convId）、`browser:show(convId)`
+- 所有窗口关闭时调用 `closeAllSsh()`、`stopDriver()`、`closeMcp()`，然后退出应用。
+
+### 数据存储位置
+
+- 设置：`%APPDATA%/Panda Agent CC/settings.json`（Electron 的 userData 目录，名字取自 productName）
+- 会话：`userData/conversations/{id}.json`
+- 项目：`userData/projects.json`
+
+### 默认设置
+
+- 默认 Provider：
+  - Anthropic：claude-sonnet-4-5、claude-opus-4-1
+  - OpenAI：gpt-4.1、gpt-4o
+  - DeepSeek：baseURL `https://api.deepseek.com`，模型 deepseek-chat
+- **以上模型名是凭印象填的，可能需要在设置里改成实际可用的模型 ID。**
+- `maxTokens` 默认 8192。
+- 系统提示词（中文）：设定为软件工程师助手；动手前先查看现状；涉及密钥等敏感信息或不可逆操作时必须提醒用户确认。
+
+## 6. 运行与构建
+
+```powershell
+cd panda-agent-cc
+npm install
+npm run dev        # 开发模式
+npm run typecheck  # 类型检查
+npm run dist       # 打包 Windows 安装程序
+```
+
+安装时如果报 `EPERM` 无法写入 Electron 缓存（之前在 TRAE 沙箱里遇到过），先设置下面两个环境变量再重新安装：
+
+```powershell
+$env:electron_config_cache="$PWD\.cache\electron"
+$env:ELECTRON_MIRROR="https://npmmirror.com/mirrors/electron/"
+npm install
+```
+
+- 可选依赖 `cpu-features` 编译失败可以忽略，不影响 ssh2 使用。
+- npm 对 `.npmrc` 里的镜像配置会报 “Unknown project config” 警告，可以忽略。
+- **移动目录后建议删掉 `node_modules` 和 `out` 再重新 `npm install`。**
+
+## 7. 已知问题和待验证项
+
+- [x] 窗口能正常打开（已在本机验证）。
+- **从 TRAE 终端启动的 Electron 会继承沙箱限制**：写 `%APPDATA%\Panda Agent CC` 时报 EPERM，Cache 报“拒绝访问”。请在系统自带的终端（Windows Terminal / PowerShell）里运行 `npm run dev`。
+- LLM 请求通过 Electron `net.fetch` 走系统代理；Chromium 不允许设置 `content-length` 等请求头，`llm/index.ts` 的 `proxyFetch` 会把它们剔除。
+- [x] 真实对话、内置浏览器已实测。
+- [x] SSH 跑脚本已实测。
+- [x] 安装包（`npm run dist`）安装后能正常运行。
+- [ ] Computer Use 端到端实测（LLM 截图 → 点击/输入）。
+- [ ] MCP 连接真实服务器实测（stdio 需本机有 node/npx）。
+- [ ] 多显示器、非 100% 缩放下的坐标准确性。
+- [ ] 默认模型名可能需要修正。
+- [ ] renderer 打包后约 988KB（highlight.js 全量引入），以后可以改成按需加载语言。
+
+## 8. 下一步
+
+1. 实测 Computer Use：让 LLM 截图、打开记事本并输入中文、快捷键操作。
+2. 实测 MCP：设置 → MCP 填入示例（filesystem），确认状态为已连接、工具权限页出现分组，并让 LLM 调用。
+3. 可选：多显示器支持、browser_network、highlight.js 按需加载。

@@ -1,0 +1,51 @@
+import type { AgentEvent, Attachment, BrowserState, ConfirmRequest, Conversation, ConversationMeta, ConversationPatch, McpServerStatus, Project, Rect, Settings, ToolInfo } from '../shared/types'
+
+export interface BrowserApi {
+  getState(convId: string): Promise<BrowserState>
+  setBounds(r: Rect | null): Promise<void>
+  /** 告诉主进程界面当前显示的会话，只显示该会话的标签页 */
+  setConv(convId: string | null): Promise<void>
+  newTab(convId: string, url?: string): Promise<number>
+  closeTab(id: number): Promise<void>
+  activate(id: number): Promise<void>
+  navigate(id: number, url: string): Promise<void>
+  nav(id: number, action: 'back' | 'forward' | 'reload' | 'stop'): Promise<void>
+  onState(cb: (s: BrowserState) => void): () => void
+  onShow(cb: (convId: string) => void): () => void
+}
+
+export interface Api {
+  getSettings(): Promise<Settings>
+  saveSettings(s: Settings): Promise<void>
+  listTools(): Promise<ToolInfo[]>
+  mcpStatus(): Promise<McpServerStatus[]>
+  /** 按已保存的配置重连所有 MCP 服务器 */
+  mcpReload(): Promise<void>
+  listConversations(): Promise<ConversationMeta[]>
+  searchConversations(query: string): Promise<{ id: string; snippet: string }[]>
+  getConversation(id: string): Promise<Conversation | null>
+  deleteConversation(id: string): Promise<void>
+  updateConversation(id: string, patch: ConversationPatch): Promise<void>
+  /** 用系统资源管理器打开目录，失败返回错误信息，成功返回空串 */
+  openPath(path: string): Promise<string>
+  /** 在目录中打开 Windows Terminal，失败返回错误信息 */
+  openTerminal(dir: string): Promise<string>
+  listProjects(): Promise<Project[]>
+  saveProject(p: Project): Promise<void>
+  /** 同时删除项目下所有会话 */
+  deleteProject(id: string): Promise<void>
+  send(convId: string, projectId: string | undefined, text: string, attachments?: Attachment[]): Promise<void>
+  stop(convId: string): Promise<void>
+  confirm(requestId: string, ok: boolean): Promise<void>
+  pickDir(): Promise<string | null>
+  pickFile(): Promise<string | null>
+  browser: BrowserApi
+  onEvent(cb: (convId: string, e: AgentEvent) => void): () => void
+  onConfirm(cb: (convId: string, r: ConfirmRequest) => void): () => void
+}
+
+declare global {
+  interface Window {
+    api: Api
+  }
+}
