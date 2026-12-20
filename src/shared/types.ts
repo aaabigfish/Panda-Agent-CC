@@ -23,6 +23,19 @@ export interface SshHost {
 
 export type PermissionMode = 'auto' | 'ask' | 'deny'
 
+export type Language = 'zh' | 'en'
+
+export type Theme = 'dark' | 'light'
+
+export interface AppInfo {
+  name: string
+  version: string
+  electron: string
+  chrome: string
+  node: string
+  dataDir: string
+}
+
 export type ThinkingEffort = 'off' | 'low' | 'medium' | 'high'
 
 /** 模型的思考过程；signature / redacted 为 Anthropic 回传所需 */
@@ -46,6 +59,11 @@ export interface Settings {
   allowedDirs: string[]
   sshHosts: SshHost[]
   toolPermissions: Record<string, PermissionMode>
+  /** 为 true 时"询问"类工具也直接执行（"禁止"仍生效） */
+  autoApprove: boolean
+  /** 模型回复使用的语言，自动注入系统提示词 */
+  language: Language
+  theme: Theme
   /** MCP 配置 JSON 文本，格式同 Claude Desktop：{ "mcpServers": { ... } } */
   mcpConfig: string
 }

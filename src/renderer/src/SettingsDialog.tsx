@@ -1,5 +1,5 @@
 ﻿import { useEffect, useState, type ReactNode } from 'react'
-import type { McpServerStatus, PermissionMode, ProviderConfig, Settings, SshHost, ToolInfo } from '@shared/types'
+import type { Language, McpServerStatus, PermissionMode, ProviderConfig, Settings, SshHost, Theme, ToolInfo } from '@shared/types'
 
 interface Props {
   settings: Settings
@@ -7,7 +7,17 @@ interface Props {
   onClose: () => void
 }
 
-const TABS = ['模型', '工作目录', 'SSH 主机', 'MCP', '工具权限'] as const
+const TABS = ['模型', '外观', '工作目录', 'SSH 主机', 'MCP', '工具权限'] as const
+
+const THEMES: { value: Theme; label: string; bg: string; panel: string; fg: string }[] = [
+  { value: 'dark', label: '深色', bg: '#262624', panel: '#1f1e1d', fg: '#f5f4ef' },
+  { value: 'light', label: '浅色', bg: '#faf9f5', panel: '#f0eee6', fg: '#141413' }
+]
+
+export function applyTheme(theme: Theme) {
+  document.documentElement.dataset.theme = theme
+  void window.api.setTheme(theme)
+}
 
 const MCP_EXAMPLE = `{
   "mcpServers": {
@@ -40,6 +50,89 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
       <div className="text-xs text-mute mb-1">{label}</div>
       {children}
     </label>
+  )
+}
+
+// 非对话模型（向量、语音、绘图等），从接口列表里过滤掉
+const NON_CHAT = /embed|tts|whisper|dall-e|image|audio|realtime|moderation|transcribe|davinci|babbage|rerank/i
+
+function ModelPicker({ provider: p, onChange }: { provider: ProviderConfig; onChange: (models: string[]) => void }) {
+  const [list, setList] = useState<string[] | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [err, setErr] = useState('')
+  const [filter, setFilter] = useState('')
+  const [manual, setManual] = useState('')
+
+  const fetchModels = async () => {
+    setLoading(true)
+    setErr('')
+    try {
+      const ids = (await window.api.listModels(p)).filter((m) => !NON_CHAT.test(m))
+      setList(ids)
+      if (!p.models.length) onChange(ids.slice(0, 3))
+    } catch (e) {
+      setErr((e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
+    } finally {
+      setLoading(false)
+    }
+  }
+  const toggle = (m: string) => onChange(p.models.includes(m) ? p.models.filter((x) => x !== m) : [...p.models, m])
+  const addManual = () => {
+    const m = manual.trim()
+    if (m && !p.models.includes(m)) onChange([...p.models, m])
+    setManual('')
+  }
+  const shown = list?.filter((m) => m.toLowerCase().includes(filter.toLowerCase()))
+
+  return (
+    <div className="space-y-2">
+      <div className="flex flex-wrap gap-1.5 items-center">
+        {p.models.map((m) => (
+          <span key={m} className="inline-flex items-center gap-1 rounded-md bg-hover px-2 py-0.5 text-xs font-mono">
+            {m}
+            <button className="text-mute hover:text-danger" onClick={() => toggle(m)}>
+              ✕
+            </button>
+          </span>
+        ))}
+        <input
+          className="bg-transparent outline-none text-xs font-mono w-36 px-1 py-0.5 placeholder:text-mute"
+          placeholder="手动添加，回车确认"
+          value={manual}
+          onChange={(e) => setManual(e.target.value)}
+          onKeyDown={(e) => e.key === 'Enter' && addManual()}
+          onBlur={addManual}
+        />
+        <button className="btn ml-auto !py-1 !px-2.5 text-xs" disabled={loading || !p.apiKey} onClick={fetchModels}>
+          {loading ? '获取中…' : '从接口获取'}
+        </button>
+      </div>
+      {!p.apiKey && !list && <div className="text-xs text-mute">填写 API Key 后可点「从接口获取」自动拉取可用模型</div>}
+      {err && <div className="text-xs text-danger">获取失败：{err}</div>}
+      {shown && (
+        <div className="rounded-lg border border-line">
+          <input
+            className="w-full bg-transparent outline-none text-xs px-3 py-1.5 border-b border-line placeholder:text-mute"
+            placeholder={`共 ${list!.length} 个模型，输入筛选…`}
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+          <div className="max-h-48 overflow-y-auto py-1">
+            {shown.map((m) => (
+              <div
+                key={m}
+                className="flex items-center gap-2 px-3 py-1 text-xs font-mono hover:bg-hover cursor-pointer"
+                onClick={() => toggle(m)}
+              >
+                <input type="checkbox" readOnly checked={p.models.includes(m)} className="accent-[var(--color-accent)]" />
+                {m}
+              </div>
+            ))}
+            {!shown.length && <div className="px-3 py-1 text-xs text-mute">没有匹配的模型</div>}
+          </div>
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -94,12 +187,18 @@ export default function SettingsDialog({ settings, onSave, onClose }: Props) {
     onClose()
   }
 
+  // 未保存就关闭：撤销主题预览
+  const cancel = () => {
+    applyTheme(settings.theme ?? 'dark')
+    onClose()
+  }
+
   return (
     <div className="fixed inset-0 bg-black/50 backdrop-blur-[2px] flex items-center justify-center z-40">
       <div className="bg-bg border border-line rounded-2xl w-[860px] h-[640px] flex flex-col shadow-2xl">
         <div className="px-5 py-3 border-b border-line flex items-center">
           <span className="font-semibold">设置</span>
-          <button className="ml-auto text-mute hover:text-fg" onClick={onClose}>
+          <button className="ml-auto text-mute hover:text-fg" onClick={cancel}>
             ✕
           </button>
         </div>
@@ -152,20 +251,10 @@ export default function SettingsDialog({ settings, onSave, onClose }: Props) {
                         onChange={(e) => setProvider(i, { apiKey: e.target.value.trim() })}
                       />
                     </Field>
-                    <Field label="模型列表（逗号分隔）">
-                      <input
-                        className="input font-mono"
-                        defaultValue={p.models.join(', ')}
-                        onBlur={(e) =>
-                          setProvider(i, {
-                            models: e.target.value
-                              .split(',')
-                              .map((x) => x.trim())
-                              .filter(Boolean)
-                          })
-                        }
-                      />
-                    </Field>
+                    <div>
+                      <div className="text-xs text-mute mb-1">模型</div>
+                      <ModelPicker provider={p} onChange={(models) => setProvider(i, { models })} />
+                    </div>
                     <div className="flex justify-end">
                       <button
                         className="btn btn-danger"
@@ -211,6 +300,12 @@ export default function SettingsDialog({ settings, onSave, onClose }: Props) {
                 <div className="text-xs text-mute -mt-2 leading-relaxed">
                   最大输出超过模型上限时会自动降到模型允许的值。上下文超过阈值时，较早的对话会由模型总结成摘要后再发送（界面仍保留完整记录）。请求失败会自动重试最多 10 次。
                 </div>
+                <Field label="回复语言（自动告诉模型用该语言思考和回答，无需在对话里再说明）">
+                  <select className="input !w-40" value={s.language ?? 'zh'} onChange={(e) => setS({ ...s, language: e.target.value as Language })}>
+                    <option value="zh">中文</option>
+                    <option value="en">English</option>
+                  </select>
+                </Field>
                 <Field label="系统提示词">
                   <textarea
                     className="input font-mono text-xs"
@@ -220,6 +315,36 @@ export default function SettingsDialog({ settings, onSave, onClose }: Props) {
                   />
                 </Field>
               </>
+            )}
+
+            {tab === '外观' && (
+              <Field label="主题">
+                <div className="flex gap-3">
+                  {THEMES.map((t) => {
+                    const on = (s.theme ?? 'dark') === t.value
+                    return (
+                      <button
+                        key={t.value}
+                        className={`w-40 rounded-xl border-2 p-1.5 text-left transition-colors ${on ? 'border-accent' : 'border-line hover:border-mute'}`}
+                        onClick={() => {
+                          setS({ ...s, theme: t.value })
+                          applyTheme(t.value)
+                        }}
+                      >
+                        <div className="h-20 rounded-lg overflow-hidden flex" style={{ background: t.bg }}>
+                          <div className="w-10" style={{ background: t.panel }} />
+                          <div className="flex-1 p-2 space-y-1.5">
+                            <div className="h-1.5 w-3/4 rounded" style={{ background: t.fg, opacity: 0.6 }} />
+                            <div className="h-1.5 w-1/2 rounded" style={{ background: t.fg, opacity: 0.35 }} />
+                            <div className="h-1.5 w-2/3 rounded bg-accent" />
+                          </div>
+                        </div>
+                        <div className="px-1 pt-1.5 text-[13px]">{t.label}</div>
+                      </button>
+                    )
+                  })}
+                </div>
+              </Field>
             )}
 
             {tab === '工作目录' && (
@@ -333,7 +458,7 @@ export default function SettingsDialog({ settings, onSave, onClose }: Props) {
                       ...s,
                       sshHosts: [
                         ...s.sshHosts,
-                        { id: crypto.randomUUID(), name: `server${s.sshHosts.length + 1}`, host: '', port: 22, username: 'root', authType: 'key' }
+                        { id: crypto.randomUUID(), name: `server${s.sshHosts.length + 1}`, host: '', port: 22, username: 'ubuntu', authType: 'key' }
                       ]
                     })
                   }
@@ -390,6 +515,13 @@ export default function SettingsDialog({ settings, onSave, onClose }: Props) {
 
             {tab === '工具权限' && (
               <>
+                <label className="flex items-center gap-3 rounded-xl border border-line bg-panel px-3 py-2.5 cursor-pointer">
+                  <input type="checkbox" checked={!!s.autoApprove} onChange={(e) => setS({ ...s, autoApprove: e.target.checked })} />
+                  <div>
+                    <div>全部允许，不再询问</div>
+                    <div className="text-xs text-mute">开启后"询问"类工具也直接执行；"禁止"的工具仍不会提供给模型。</div>
+                  </div>
+                </label>
                 <div className="text-mute text-xs">自动：直接执行；询问：每次弹窗确认；禁止：不提供给模型。</div>
                 {tools.map((t, i) => {
                   const mode: PermissionMode = s.toolPermissions[t.name] ?? (t.dangerous ? 'ask' : 'auto')
@@ -421,7 +553,7 @@ export default function SettingsDialog({ settings, onSave, onClose }: Props) {
           </div>
         </div>
         <div className="px-5 py-3 border-t border-line flex justify-end gap-2">
-          <button className="btn" onClick={onClose}>
+          <button className="btn" onClick={cancel}>
             取消
           </button>
           <button className="btn btn-primary" onClick={save}>

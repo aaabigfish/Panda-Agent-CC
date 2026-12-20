@@ -1,16 +1,17 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { spawn } from 'child_process'
 import { join } from 'path'
-import type { Attachment, ConversationPatch, Project, Rect, Settings } from '@shared/types'
+import type { Attachment, ConversationPatch, Project, ProviderConfig, Rect, Settings } from '@shared/types'
 import { resolveConfirm, runAgent, stopAgent } from './agent'
 import * as browser from './browser'
 import { stopDriver } from './computer'
+import { listModels } from './llm'
 import { closeMcp, mcpStatus, reloadMcp } from './mcp'
 import { getSettings, saveSettings } from './settings'
 import { deleteConversation, deleteProject, getConversation, listConversations, listProjects, saveProject, searchConversations, updateConversation } from './store'
 import { toolInfos } from './tools'
 import { closeAllSsh } from './tools/ssh'
-import { initUpdater } from './updater'
+import { checkForUpdates } from './updater'
 
 let win: BrowserWindow | null = null
 
@@ -71,6 +72,21 @@ function registerIpc() {
     await saveSettings(s)
     if (s.mcpConfig !== prev) void reloadMcp(s.mcpConfig)
   })
+  ipcMain.handle('app:info', () => ({
+    name: app.getName(),
+    version: app.getVersion(),
+    electron: process.versions.electron,
+    chrome: process.versions.chrome,
+    node: process.versions.node,
+    dataDir: app.getPath('userData')
+  }))
+  ipcMain.handle('app:checkUpdate', () => checkForUpdates(win))
+  ipcMain.handle('provider:models', (_e, p: ProviderConfig) => listModels(p))
+  ipcMain.handle('win:theme', (_e, theme: string) => {
+    const light = theme === 'light'
+    win?.setBackgroundColor(light ? '#faf9f5' : '#262624')
+    win?.setTitleBarOverlay({ color: '#00000000', symbolColor: light ? '#3d3d3a' : '#c2c0b6', height: 40 })
+  })
   ipcMain.handle('tools:list', () => toolInfos())
   ipcMain.handle('mcp:status', () => mcpStatus())
   ipcMain.handle('mcp:reload', async () => reloadMcp((await getSettings()).mcpConfig))
@@ -127,7 +143,6 @@ app.whenReady().then(() => {
   registerIpc()
   createWindow()
   getSettings().then((s) => reloadMcp(s.mcpConfig))
-  initUpdater()
 })
 
 app.on('window-all-closed', () => {

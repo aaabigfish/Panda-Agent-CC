@@ -2,11 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
-import type { Attachment, ChatMessage, Project, Settings, ThinkingEffort, ToolCall } from '@shared/types'
+import type { Attachment, ChatMessage, Project, Settings, ThinkingEffort } from '@shared/types'
 import { fmtSize, readAttachment } from './attachments'
 import { PlusIcon } from './icons'
-
-type ToolMsg = Extract<ChatMessage, { role: 'tool' }>
 
 const EFFORTS: { value: ThinkingEffort; label: string }[] = [
   { value: 'off', label: '不思考' },
@@ -56,14 +54,6 @@ function Markdown({ text }: { text: string }) {
       </ReactMarkdown>
     </div>
   )
-}
-
-function summarize(tc: ToolCall): string {
-  const a = tc.args as Record<string, string>
-  const v =
-    a.command ?? a.path ?? a.localPath ?? a.remotePath ?? a.url ?? a.action ?? a.text ?? a.key ?? a.code ?? a.selector
-  if (v !== undefined) return String(v)
-  return a.ref !== undefined ? `[${a.ref}]` : ''
 }
 
 interface TaskInfo {
@@ -232,40 +222,6 @@ function ThinkingCard({ text, live }: { text: string; live?: boolean }) {
   )
 }
 
-function ToolCard({ call, result }: { call: ToolCall; result?: ToolMsg }) {
-  const [open, setOpen] = useState(false)
-  const status = !result ? 'text-accent animate-pulse' : result.isError ? 'text-danger' : 'text-success'
-  return (
-    <div className="my-2 rounded-xl border border-line bg-panel/60 text-[13px] overflow-hidden">
-      <div className="flex items-center gap-2 px-3 py-2 cursor-pointer select-none hover:bg-card/50 transition-colors" onClick={() => setOpen(!open)}>
-        <span className={status}>{!result ? '◌' : result.isError ? '✕' : '✓'}</span>
-        <span className="font-mono text-sub">{call.name}</span>
-        <span className="font-mono text-mute truncate flex-1">{summarize(call)}</span>
-        <span className={`text-mute text-[10px] transition-transform ${open ? 'rotate-90' : ''}`}>▶</span>
-      </div>
-      {result?.images?.map((img, i) => (
-        <img
-          key={i}
-          src={`data:${img.mediaType};base64,${img.data}`}
-          className="block mx-3 mb-2 max-h-64 rounded-lg border border-line"
-        />
-      ))}
-      {open && (
-        <div className="border-t border-line px-3 py-2 space-y-2">
-          <pre className="font-mono text-xs whitespace-pre-wrap text-mute max-h-60 overflow-auto">
-            {JSON.stringify(call.args, null, 2)}
-          </pre>
-          {result && (
-            <pre className="font-mono text-xs whitespace-pre-wrap text-sub max-h-96 overflow-auto bg-code rounded-lg p-2.5">
-              {result.content}
-            </pre>
-          )}
-        </div>
-      )}
-    </div>
-  )
-}
-
 export default function Chat({ settings, project, onEditProject, onSettingsChange, messages, streaming, thinking, status, compactUpto, running, error, onSend, onStop, browserOpen, onToggleBrowser }: Props) {
   const [input, setInput] = useState('')
   const [atts, setAtts] = useState<Attachment[]>([])
@@ -287,12 +243,6 @@ export default function Chat({ settings, project, onEditProject, onSettingsChang
     if (added.length) setAtts((a) => [...a, ...added])
     setAttError(errs.join('\n'))
   }
-
-  const results = useMemo(() => {
-    const m = new Map<string, ToolMsg>()
-    for (const x of messages) if (x.role === 'tool') m.set(x.toolCallId, x)
-    return m
-  }, [messages])
 
   const tasks = useMemo(() => taskInfos(messages), [messages])
 
@@ -333,7 +283,7 @@ export default function Chat({ settings, project, onEditProject, onSettingsChang
           松开以添加文件
         </div>
       )}
-      <header className={`drag h-10 shrink-0 border-b border-line/60 flex items-center pl-5 gap-3 ${browserOpen ? 'pr-5' : 'pr-[150px]'}`}>
+      <header className={`drag h-10 shrink-0 border-b border-line/60 flex items-center px-5 gap-3`}>
         {project ? (
           <>
             <span className="text-sm font-medium shrink-0">{project.name}</span>
@@ -385,7 +335,7 @@ export default function Chat({ settings, project, onEditProject, onSettingsChang
                     </div>
                   )}
                   {m.content && (
-                    <div className="bg-[#141413] rounded-2xl px-4 py-2.5 max-w-[85%] whitespace-pre-wrap leading-relaxed text-[14.5px]">
+                    <div className="bg-bubble rounded-2xl px-4 py-2.5 max-w-[85%] whitespace-pre-wrap leading-relaxed text-[14.5px]">
                       {m.content}
                     </div>
                   )}
@@ -395,16 +345,17 @@ export default function Chat({ settings, project, onEditProject, onSettingsChang
                   </div>
                 </div>
               )
-            else if (m.role === 'assistant')
-              body = (
+            else if (m.role === 'assistant') {
+              // 工具调用不展示，只展示思考过程和回复
+              const thought = m.thinking?.some((t) => t.text) ? m.thinking.map((t) => t.text).join('\n\n') : ''
+              body = (thought || m.content || footer) && (
                 <div className="group">
-                  {m.thinking?.some((t) => t.text) && <ThinkingCard text={m.thinking.map((t) => t.text).join('\n\n')} />}
+                  {thought && <ThinkingCard text={thought} />}
                   {m.content && <Markdown text={m.content} />}
-                  {m.toolCalls?.map((tc) => <ToolCard key={tc.id} call={tc} result={results.get(tc.id)} />)}
                   {footer}
                 </div>
               )
-            else body = footer && <div className="group">{footer}</div>
+            } else body = footer && <div className="group">{footer}</div>
             if (!body && !divider) return null
             return (
               <div key={i} className={divider ? 'space-y-6' : undefined}>
@@ -428,7 +379,7 @@ export default function Chat({ settings, project, onEditProject, onSettingsChang
 
       <div className="max-w-3xl w-full mx-auto px-6 pb-5">
         {attError && <div className="mb-2 text-xs text-danger whitespace-pre-wrap">{attError}</div>}
-        <div className="rounded-2xl border border-line bg-card px-3.5 pt-3 pb-2.5 shadow-[0_4px_20px_rgba(0,0,0,0.25)] focus-within:border-[#4a4945] transition-colors">
+        <div className="rounded-2xl border border-line bg-card px-3.5 pt-3 pb-2.5 shadow-[0_4px_20px_rgba(0,0,0,0.12)] focus-within:border-scroll transition-colors">
           {atts.length > 0 && (
             <div className="flex flex-wrap gap-2 mb-2">
               {atts.map((a, i) => (

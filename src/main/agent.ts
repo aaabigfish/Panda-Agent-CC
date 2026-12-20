@@ -1,6 +1,6 @@
 import type { BrowserWindow } from 'electron'
 import { randomUUID } from 'crypto'
-import type { AgentEvent, Attachment, ChatMessage, Conversation, ImageBlock } from '@shared/types'
+import type { AgentEvent, Attachment, ChatMessage, Conversation, ImageBlock, Language } from '@shared/types'
 import { getState as getBrowserState } from './browser'
 import { geometry } from './computer'
 import { callLLM, isContextOverflow, type LLMRequest } from './llm'
@@ -163,7 +163,7 @@ function browserContext(convId: string): string {
   return s.tabs.map((t) => `${t.id === s.activeId ? '[当前] ' : ''}#${t.id} ${t.title} — ${t.url}`).join('\n  ')
 }
 
-function systemPrompt(convId: string, base: string, allowedDirs: string[], hosts: string[], projectName?: string) {
+function systemPrompt(convId: string, base: string, language: Language, allowedDirs: string[], hosts: string[], projectName?: string) {
   const project = projectName
     ? `- 当前项目: ${projectName}，项目主目录: ${allowedDirs[0] ?? '(未设置)'}（用户提到的相对路径、"项目里的文件"默认指这里；执行命令时 cwd 默认用它）\n`
     : ''
@@ -177,7 +177,14 @@ ${project}- 允许访问的本地目录: ${allowedDirs.join(', ') || '(无)'}
 - 内置浏览器标签页（本会话专属；用户说"我打开的页面/这个网页"时指的就是这里，用 browser_read / browser_screenshot 查看）:
   ${browserContext(convId)}
 - 本机桌面（computer_* 工具，主显示器）: 截图坐标系 ${screenSize()}。用于操作内置浏览器之外的桌面程序；网页任务优先用 browser_* 工具。先 computer_screenshot 看清界面再操作，坐标取截图上目标元素的中心；操作后核对返回的截图确认结果。
-- MCP 服务器: ${mcpContext()}`
+- MCP 服务器: ${mcpContext()}
+
+${LANGUAGE_RULE[language]}`
+}
+
+const LANGUAGE_RULE: Record<Language, string> = {
+  zh: '# 语言\n始终使用简体中文回复和思考，无论用户消息、文件或工具输出使用什么语言（代码、命令、专有名词保持原样）。此规则优先于上文任何语言要求。',
+  en: '# Language\nAlways think and respond in English, regardless of the language used in user messages, files, or tool outputs (keep code, commands, and proper nouns as-is). This rule overrides any other language instruction above.'
 }
 
 function screenSize() {
@@ -235,7 +242,7 @@ export async function runAgent(
     await push({ role: 'user', content: userText, attachments: attachments?.length ? attachments : undefined })
     const provider = settings.providers.find((p) => p.id === settings.activeProviderId)
     if (!provider) throw new Error('未选择 LLM Provider，请在设置中配置')
-    const system = systemPrompt(convId, settings.systemPrompt, settings.allowedDirs, settings.sshHosts.map((h) => h.name), project?.name)
+    const system = systemPrompt(convId, settings.systemPrompt, settings.language ?? 'zh', settings.allowedDirs, settings.sshHosts.map((h) => h.name), project?.name)
     const activeTools = getTools().filter((t) => permissionOf(t.name, settings) !== 'deny')
     const base = {
       provider,
@@ -300,9 +307,11 @@ export async function runAgent(
         let isError = false
         try {
           if (!tool) throw new Error(`未知工具: ${tc.name}`)
-          const mode = permissionOf(tc.name, settings)
+          // 运行中用户可能点了"始终允许/全部允许"，读最新设置
+          const latest = await getSettings()
+          const mode = permissionOf(tc.name, latest)
           if (mode === 'deny') throw new Error('该工具已被用户禁用')
-          if (mode === 'ask') {
+          if (mode === 'ask' && !latest.autoApprove) {
             const requestId = randomUUID()
             const ok = await new Promise<boolean>((resolve) => {
               pendingConfirms.set(requestId, resolve)

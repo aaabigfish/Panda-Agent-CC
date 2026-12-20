@@ -250,10 +250,11 @@ npm install
 - npm 对 `.npmrc` 里的镜像配置会报 “Unknown project config” 警告，可以忽略。
 - **移动目录后建议删掉 `node_modules` 和 `out` 再重新 `npm install`。**
 
-### 发布新版本（自动更新）
+### 发布新版本（手动检查更新）
 
 - 仓库地址：https://github.com/aaabigfish/Panda-Agent-CC 。git 需要走代理推送：`git -c http.proxy=http://127.0.0.1:7890 push`。
-- 自动更新用 electron-updater（src/main/updater.ts）：只在安装版中生效；启动时检查 GitHub Releases，后台下载，下载完弹窗问是否重启，选"稍后"则在退出时自动安装。
+- 更新用 electron-updater（src/main/updater.ts）：启动时不再自动检查，只能通过顶部菜单“帮助 → 检查更新”（或“关于”弹窗里的按钮）手动检查；仅安装版可用。检查到新版本后询问是否下载，下载完询问是否立即重启，选“稍后”则在退出时自动安装。
+- 顶部菜单栏在 MenuBar.tsx：包含“设置”“帮助（检查更新 / 关于）”。窗口按钮叠加在菜单栏右侧（titleBarOverlay 高 40，菜单栏 h-10、pr-[150px]）。
 - 发版流程：
   1. 在 package.json 里把 version 改大；
   2. commit 并 push；

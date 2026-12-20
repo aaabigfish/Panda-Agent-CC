@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { Attachment, ChatMessage, ConfirmRequest, ConversationMeta, ConversationPatch, Project, Settings } from '@shared/types'
 import BrowserPanel from './BrowserPanel'
 import Chat from './Chat'
-import ConfirmDialog from './ConfirmDialog'
+import ConfirmDialog, { type ConfirmAnswer } from './ConfirmDialog'
 import ContextMenu, { type MenuEntry } from './ContextMenu'
 import { PlusIcon, SearchIcon } from './icons'
+import MenuBar, { AboutDialog } from './MenuBar'
 import ProjectDialog from './ProjectDialog'
 import SearchDialog from './SearchDialog'
-import SettingsDialog from './SettingsDialog'
+import SettingsDialog, { applyTheme } from './SettingsDialog'
 
 export default function App() {
   const [settings, setSettings] = useState<Settings | null>(null)
@@ -33,6 +34,8 @@ export default function App() {
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [showArchived, setShowArchived] = useState(false)
   const [showSearch, setShowSearch] = useState(false)
+  const [showAbout, setShowAbout] = useState(false)
+  const [menuOpen, setMenuOpen] = useState(false)
   const activeRef = useRef<string | null>(null)
   activeRef.current = activeId
   const restoredRef = useRef(false)
@@ -47,6 +50,7 @@ export default function App() {
   useEffect(() => {
     window.api.getSettings().then((s) => {
       setSettings(s)
+      applyTheme(s.theme ?? 'dark')
       if (!s.providers.some((p) => p.apiKey)) setShowSettings(true)
     })
     refreshConvs()
@@ -421,26 +425,29 @@ export default function App() {
     setSettings(s)
   }
 
-  const answerConfirm = async (ok: boolean, always = false) => {
+  const answerConfirm = async (a: ConfirmAnswer) => {
     const cur = confirms[0]
     if (!cur) return
-    if (always && settings) {
-      await saveSettings({ ...settings, toolPermissions: { ...settings.toolPermissions, [cur.req.tool]: 'auto' } })
+    if (a === 'all') {
+      // 一键放行：保存设置并批准所有排队中的请求
+      await saveSettings({ ...settings!, autoApprove: true })
+      await Promise.all(confirms.map((c) => window.api.confirm(c.req.requestId, true)))
+      setConfirms([])
+      return
     }
-    await window.api.confirm(cur.req.requestId, ok)
+    if (a === 'tool') await saveSettings({ ...settings!, toolPermissions: { ...settings!.toolPermissions, [cur.req.tool]: 'auto' } })
+    await window.api.confirm(cur.req.requestId, a !== 'deny')
     setConfirms((c) => c.slice(1))
   }
 
   if (!settings) return null
 
   return (
-    <div className="flex h-full">
+    <div className="flex flex-col h-full">
+      <MenuBar onSettings={() => setShowSettings(true)} onAbout={() => setShowAbout(true)} onMenuOpen={setMenuOpen} />
+      <div className="flex flex-1 min-h-0">
       <aside className="w-64 shrink-0 bg-panel border-r border-line flex flex-col">
-        <div className="drag h-10 px-4 mt-1 mb-1 flex items-center gap-2.5">
-          <span className="w-7 h-7 rounded-lg bg-accent text-white text-[11px] font-bold flex items-center justify-center">PA</span>
-          <span className="font-serif text-[17px] tracking-tight">Panda Agent</span>
-        </div>
-        <div className="px-2">
+        <div className="px-2 pt-2">
           <button
             className="w-full flex items-center gap-2.5 rounded-lg px-2 py-1.5 text-[13px] text-fg hover:bg-card transition-colors"
             onClick={() => setProjectDialog({})}
@@ -485,15 +492,6 @@ export default function App() {
             </div>
           )}
         </div>
-        <div className="p-2 border-t border-line">
-          <button
-            className="w-full flex items-center gap-2.5 rounded-lg px-2 py-2 text-[13px] text-sub hover:bg-card hover:text-fg transition-colors"
-            onClick={() => setShowSettings(true)}
-          >
-            <span className="w-5 text-center text-base leading-none">⚙</span>
-            设置
-          </button>
-        </div>
       </aside>
 
       <Chat
@@ -515,8 +513,13 @@ export default function App() {
       />
 
       {browserOpen && (
-        <BrowserPanel convId={convKey} hidden={!!confirms[0] || showSettings || !!projectDialog || showSearch} onClose={toggleBrowser} />
+        <BrowserPanel
+          convId={convKey}
+          hidden={!!confirms[0] || showSettings || !!projectDialog || showSearch || showAbout || menuOpen}
+          onClose={toggleBrowser}
+        />
       )}
+      </div>
 
       {showSearch && (
         <SearchDialog
@@ -535,6 +538,7 @@ export default function App() {
         <ProjectDialog project={projectDialog.project} onSave={saveProject} onClose={() => setProjectDialog(null)} />
       )}
       {showSettings && <SettingsDialog settings={settings} onSave={saveSettings} onClose={() => setShowSettings(false)} />}
+      {showAbout && <AboutDialog onClose={() => setShowAbout(false)} />}
       {menu && (
         <ContextMenu
           x={menu.x}

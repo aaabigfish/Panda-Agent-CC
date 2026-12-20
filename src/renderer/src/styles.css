@@ -16,7 +16,105 @@
   --color-danger: #e5736a;
   --color-warning: #e0b45a;
   --color-code: #1c1b1a;
+  --color-bubble: #141413;
+  --color-scroll: #4a4945;
+  --color-scroll-hover: #5a5954;
+  --color-inline-code: #e8a68c;
+  --color-inline-code-bg: rgba(255, 255, 255, 0.07);
+  --color-th: rgba(255, 255, 255, 0.04);
   --font-serif: 'Tiempos Text', Georgia, 'Source Han Serif SC', 'Noto Serif SC', 'Microsoft YaHei UI', 'Microsoft YaHei', serif;
+}
+
+/* 浅色主题：对齐 Claude App 的米白配色 */
+[data-theme='light'] {
+  --color-bg: #faf9f5;
+  --color-panel: #f0eee6;
+  --color-card: #ffffff;
+  --color-hover: #e8e6dc;
+  --color-line: #e0ddd2;
+  --color-fg: #141413;
+  --color-sub: #3d3d3a;
+  --color-mute: #73726c;
+  --color-accent-hover: #c6613f;
+  --color-success: #5a8a3c;
+  --color-danger: #c4463b;
+  --color-warning: #b07d1a;
+  --color-code: #f5f4ed;
+  --color-bubble: #f0eee6;
+  --color-scroll: #d1cec3;
+  --color-scroll-hover: #b8b5aa;
+  --color-inline-code: #b3492a;
+  --color-inline-code-bg: rgba(0, 0, 0, 0.05);
+  --color-th: rgba(0, 0, 0, 0.03);
+  color-scheme: light;
+}
+
+/* highlight.js 默认是 github-dark，浅色下覆盖为 github 浅色配色 */
+[data-theme='light'] .hljs {
+  color: #24292e;
+}
+[data-theme='light'] .hljs-doctag,
+[data-theme='light'] .hljs-keyword,
+[data-theme='light'] .hljs-meta .hljs-keyword,
+[data-theme='light'] .hljs-template-tag,
+[data-theme='light'] .hljs-template-variable,
+[data-theme='light'] .hljs-type,
+[data-theme='light'] .hljs-variable.language_ {
+  color: #d73a49;
+}
+[data-theme='light'] .hljs-title,
+[data-theme='light'] .hljs-title.class_,
+[data-theme='light'] .hljs-title.function_ {
+  color: #6f42c1;
+}
+[data-theme='light'] .hljs-attr,
+[data-theme='light'] .hljs-attribute,
+[data-theme='light'] .hljs-literal,
+[data-theme='light'] .hljs-meta,
+[data-theme='light'] .hljs-number,
+[data-theme='light'] .hljs-operator,
+[data-theme='light'] .hljs-selector-attr,
+[data-theme='light'] .hljs-selector-class,
+[data-theme='light'] .hljs-selector-id,
+[data-theme='light'] .hljs-variable {
+  color: #005cc5;
+}
+[data-theme='light'] .hljs-meta .hljs-string,
+[data-theme='light'] .hljs-regexp,
+[data-theme='light'] .hljs-string {
+  color: #032f62;
+}
+[data-theme='light'] .hljs-built_in,
+[data-theme='light'] .hljs-symbol {
+  color: #e36209;
+}
+[data-theme='light'] .hljs-code,
+[data-theme='light'] .hljs-comment,
+[data-theme='light'] .hljs-formula {
+  color: #6a737d;
+}
+[data-theme='light'] .hljs-name,
+[data-theme='light'] .hljs-quote,
+[data-theme='light'] .hljs-selector-pseudo,
+[data-theme='light'] .hljs-selector-tag {
+  color: #22863a;
+}
+[data-theme='light'] .hljs-subst {
+  color: #24292e;
+}
+[data-theme='light'] .hljs-section {
+  color: #005cc5;
+}
+[data-theme='light'] .hljs-bullet {
+  color: #735c0f;
+}
+[data-theme='light'] .hljs-addition {
+  color: #22863a;
+  background-color: #f0fff4;
+}
+[data-theme='light'] .hljs-deletion {
+  color: #b31d28;
+  background-color: #ffeef0;
 }
 
 html,
@@ -43,13 +141,13 @@ body,
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #4a4945;
+  background: var(--color-scroll);
   border-radius: 6px;
   border: 2px solid transparent;
   background-clip: content-box;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #5a5954;
+  background: var(--color-scroll-hover);
   background-clip: content-box;
 }
 
@@ -172,8 +270,8 @@ body,
 .markdown code {
   font-family: 'Cascadia Code', Consolas, monospace;
   font-size: 0.85em;
-  background: rgba(255, 255, 255, 0.07);
-  color: #e8a68c;
+  background: var(--color-inline-code-bg);
+  color: var(--color-inline-code);
   padding: 0.12em 0.38em;
   border-radius: 5px;
 }
@@ -206,7 +304,7 @@ body,
   padding: 6px 12px;
 }
 .markdown th {
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--color-th);
   font-weight: 600;
 }
 .markdown blockquote {

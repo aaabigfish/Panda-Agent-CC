@@ -1,8 +1,10 @@
 import type { ConfirmRequest } from '@shared/types'
 
+export type ConfirmAnswer = 'deny' | 'once' | 'tool' | 'all'
+
 interface Props {
   req: ConfirmRequest
-  onAnswer: (ok: boolean, always?: boolean) => void
+  onAnswer: (a: ConfirmAnswer) => void
 }
 
 export default function ConfirmDialog({ req, onAnswer }: Props) {
@@ -23,14 +25,17 @@ export default function ConfirmDialog({ req, onAnswer }: Props) {
           )}
         </div>
         <div className="px-5 py-3 border-t border-line flex justify-end gap-2">
-          <button className="btn mr-auto text-mute" onClick={() => onAnswer(true, true)}>
+          <button className="btn mr-auto text-mute" onClick={() => onAnswer('tool')}>
             始终允许此工具
           </button>
-          <button className="btn" onClick={() => onAnswer(false)}>
+          <button className="btn" onClick={() => onAnswer('deny')}>
             拒绝
           </button>
-          <button className="btn btn-primary" onClick={() => onAnswer(true)} autoFocus>
-            允许
+          <button className="btn" onClick={() => onAnswer('once')}>
+            仅本次
+          </button>
+          <button className="btn btn-primary" onClick={() => onAnswer('all')} autoFocus title="之后所有工具都直接执行，可在 设置 → 工具权限 中关闭">
+            全部允许，不再询问
           </button>
         </div>
       </div>

@@ -14,6 +14,19 @@ export const proxyFetch = ((url: any, init: any = {}) => {
   return net.fetch(typeof url === 'string' ? url : url.toString(), { ...init, headers })
 }) as any
 
+/** 从 Provider 的 /models 接口拉取可用模型 ID（Anthropic 与 OpenAI 兼容接口都支持） */
+export async function listModels(p: ProviderConfig): Promise<string[]> {
+  const ids: string[] = []
+  if (p.type === 'anthropic') {
+    const client = new Anthropic({ apiKey: p.apiKey, baseURL: p.baseURL || undefined, fetch: proxyFetch, maxRetries: 1 })
+    for await (const m of client.models.list({ limit: 100 })) ids.push(m.id)
+    return ids // 官方按发布时间倒序，最新在前
+  }
+  const client = new OpenAI({ apiKey: p.apiKey, baseURL: p.baseURL || undefined, fetch: proxyFetch, maxRetries: 1 })
+  for await (const m of client.models.list()) ids.push(m.id)
+  return ids.sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+}
+
 export interface LLMRequest {
   provider: ProviderConfig
   model: string

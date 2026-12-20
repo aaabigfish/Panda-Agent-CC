@@ -1,4 +1,4 @@
-import type { AgentEvent, Attachment, BrowserState, ConfirmRequest, Conversation, ConversationMeta, ConversationPatch, McpServerStatus, Project, Rect, Settings, ToolInfo } from '../shared/types'
+import type { AgentEvent, AppInfo, Attachment, BrowserState, ConfirmRequest, Conversation, ConversationMeta, ConversationPatch, McpServerStatus, Project, ProviderConfig, Rect, Settings, Theme, ToolInfo } from '../shared/types'
 
 export interface BrowserApi {
   getState(convId: string): Promise<BrowserState>
@@ -17,6 +17,13 @@ export interface BrowserApi {
 export interface Api {
   getSettings(): Promise<Settings>
   saveSettings(s: Settings): Promise<void>
+  appInfo(): Promise<AppInfo>
+  /** 手动检查更新，结果由主进程弹系统对话框提示 */
+  checkUpdate(): Promise<void>
+  /** 应用主题：同步窗口背景色和右上角窗口按钮颜色 */
+  setTheme(theme: Theme): Promise<void>
+  /** 从 Provider 的 /models 接口拉取模型 ID 列表 */
+  listModels(p: ProviderConfig): Promise<string[]>
   listTools(): Promise<ToolInfo[]>
   mcpStatus(): Promise<McpServerStatus[]>
   /** 按已保存的配置重连所有 MCP 服务器 */

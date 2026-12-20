@@ -1,9 +1,13 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { AgentEvent, Attachment, BrowserState, ConfirmRequest, Project, Rect, Settings } from '@shared/types'
+import type { AgentEvent, Attachment, BrowserState, ConfirmRequest, Project, ProviderConfig, Rect, Settings } from '@shared/types'
 
 const api = {
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (s: Settings) => ipcRenderer.invoke('settings:save', s),
+  appInfo: () => ipcRenderer.invoke('app:info'),
+  checkUpdate: () => ipcRenderer.invoke('app:checkUpdate'),
+  setTheme: (theme: string) => ipcRenderer.invoke('win:theme', theme),
+  listModels: (p: ProviderConfig) => ipcRenderer.invoke('provider:models', p),
   listTools: () => ipcRenderer.invoke('tools:list'),
   mcpStatus: () => ipcRenderer.invoke('mcp:status'),
   mcpReload: () => ipcRenderer.invoke('mcp:reload'),

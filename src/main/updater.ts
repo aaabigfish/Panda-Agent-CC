@@ -1,25 +1,56 @@
-import { app, BrowserWindow, dialog } from 'electron'
+import { app, BrowserWindow, dialog, type MessageBoxOptions } from 'electron'
 import { autoUpdater } from 'electron-updater'
 
-// 启动时检查 GitHub Releases，有新版本就后台下载，下载完提示重启安装。
-export function initUpdater(): void {
-  if (!app.isPackaged) return
-  autoUpdater.autoDownload = true
-  autoUpdater.autoInstallOnAppQuit = true
-  autoUpdater.on('error', (e) => console.error('[updater]', e?.message ?? e))
-  autoUpdater.on('update-downloaded', async (info) => {
-    const win = BrowserWindow.getAllWindows()[0]
-    const opts = {
-      type: 'info' as const,
+let busy = false
+
+function box(win: BrowserWindow | null, opts: MessageBoxOptions) {
+  return win ? dialog.showMessageBox(win, opts) : dialog.showMessageBox(opts)
+}
+
+// 手动检查 GitHub Releases：有新版本询问是否下载，下载完询问是否重启安装。
+export async function checkForUpdates(win: BrowserWindow | null): Promise<void> {
+  if (!app.isPackaged) {
+    await box(win, { type: 'info', title: '检查更新', message: '开发环境不支持检查更新', detail: `当前版本 ${app.getVersion()}` })
+    return
+  }
+  if (busy) {
+    await box(win, { type: 'info', title: '检查更新', message: '正在检查或下载更新，请稍候…' })
+    return
+  }
+  busy = true
+  try {
+    autoUpdater.autoDownload = false
+    autoUpdater.autoInstallOnAppQuit = true
+    const r = await autoUpdater.checkForUpdates()
+    const latest = r?.updateInfo.version
+    if (!r?.isUpdateAvailable || !latest) {
+      await box(win, { type: 'info', title: '检查更新', message: '已是最新版本', detail: `当前版本 ${app.getVersion()}` })
+      return
+    }
+    const { response } = await box(win, {
+      type: 'info',
       title: '发现新版本',
-      message: `新版本 ${info.version} 已下载完成`,
+      message: `发现新版本 ${latest}（当前 ${app.getVersion()}）`,
+      detail: '是否立即下载？下载在后台进行，完成后会再次提示。',
+      buttons: ['下载', '取消'],
+      defaultId: 0,
+      cancelId: 1
+    })
+    if (response !== 0) return
+    await autoUpdater.downloadUpdate()
+    const done = await box(win, {
+      type: 'info',
+      title: '下载完成',
+      message: `新版本 ${latest} 已下载完成`,
       detail: '现在重启即可完成更新；选择"稍后"则在下次退出时自动安装。',
       buttons: ['立即重启', '稍后'],
       defaultId: 0,
       cancelId: 1
-    }
-    const { response } = win ? await dialog.showMessageBox(win, opts) : await dialog.showMessageBox(opts)
-    if (response === 0) autoUpdater.quitAndInstall()
-  })
-  autoUpdater.checkForUpdates().catch((e) => console.error('[updater]', e?.message ?? e))
+    })
+    if (done.response === 0) autoUpdater.quitAndInstall()
+  } catch (e) {
+    await box(win, { type: 'error', title: '检查更新失败', message: '检查更新失败', detail: String((e as Error)?.message ?? e) })
+  } finally {
+    busy = false
+  }
 }

@@ -9,16 +9,16 @@ const DEFAULT_SYSTEM_PROMPT = `你是 Panda Agent CC，一名资深软件工程�
 - 动手前先用工具查看现状（列目录、读文件），不要臆测文件内容。
 - 修改文件时写入完整内容；删除和覆盖要谨慎。
 - 涉及密钥、密码等敏感信息或不可逆操作时必须提醒用户确认，绝不泄露密钥。
-- 回答简洁，使用中文。`
+- 回答简洁。`
 
 const defaults: Settings = {
   providers: [
-    { id: 'anthropic', name: 'Anthropic', type: 'anthropic', apiKey: '', models: ['claude-sonnet-4-5', 'claude-opus-4-1'] },
-    { id: 'openai', name: 'OpenAI', type: 'openai', apiKey: '', models: ['gpt-4.1', 'gpt-4o'] },
-    { id: 'deepseek', name: 'DeepSeek', type: 'openai', baseURL: 'https://api.deepseek.com', apiKey: '', models: ['deepseek-chat'] }
+    { id: 'anthropic', name: 'Anthropic', type: 'anthropic', apiKey: '', models: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5'] },
+    { id: 'openai', name: 'OpenAI', type: 'openai', apiKey: '', models: ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6-luna'] },
+    { id: 'deepseek', name: 'DeepSeek', type: 'openai', baseURL: 'https://api.deepseek.com', apiKey: '', models: ['deepseek-chat', 'deepseek-reasoner'] }
   ],
   activeProviderId: 'anthropic',
-  activeModel: 'claude-sonnet-4-5',
+  activeModel: 'claude-sonnet-5-5',
   systemPrompt: DEFAULT_SYSTEM_PROMPT,
   maxTokens: 32000,
   contextLimit: 100000,
@@ -26,6 +26,9 @@ const defaults: Settings = {
   allowedDirs: [],
   sshHosts: [],
   toolPermissions: {},
+  autoApprove: false,
+  language: 'zh',
+  theme: 'dark',
   mcpConfig: '{\n  "mcpServers": {}\n}'
 }
 
@@ -47,6 +50,8 @@ export async function getSettings(): Promise<Settings> {
     // MCP 配置可能含 token（env/headers），整体加密存储
     if (raw.mcpConfig != null) raw.mcpConfig = dec(raw.mcpConfig) ?? ''
     cache = { ...defaults, ...raw }
+    // 旧版默认提示词写死了"使用中文"，语言改由「回复语言」设置控制
+    cache.systemPrompt = cache.systemPrompt.replace(/回答简洁，使用中文。?/, '回答简洁。')
     // 旧默认值 8192 太小，大文件重写会被截断；超过模型上限时会自动降级，所以放心调大
     if (cache.maxTokens === 8192) cache.maxTokens = defaults.maxTokens
   } catch {

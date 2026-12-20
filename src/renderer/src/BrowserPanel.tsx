@@ -84,7 +84,7 @@ export default function BrowserPanel({ convId, hidden, onClose }: Props) {
       <div className="absolute left-0 top-0 bottom-0 w-1.5 -ml-0.5 cursor-col-resize hover:bg-accent/50 z-10" onMouseDown={startDrag} />
 
       {/* 标签栏 */}
-      <div className="drag h-10 shrink-0 flex items-end gap-1 pl-2 pr-[146px] pt-1.5 overflow-x-auto">
+      <div className="drag h-10 shrink-0 flex items-end gap-1 pl-2 pr-2 pt-1.5 overflow-x-auto">
         {(state.convId === convId ? state.tabs : []).map((t) => (
           <div
             key={t.id}
