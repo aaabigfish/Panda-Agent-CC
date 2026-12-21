@@ -8,6 +8,7 @@ import { mcpStatus } from './mcp'
 import { getSettings } from './settings'
 import { getConversation, getProject, saveConversation } from './store'
 import { findTool, getTools, permissionOf } from './tools'
+import { truncate } from './tools/types'
 
 const MAX_STEPS = 50
 const runs = new Map<string, AbortController>()
@@ -103,7 +104,7 @@ function toSend(conv: Conversation): ChatMessage[] {
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…(省略 ${s.length - n} 字符)` : s)
 
-function transcript(messages: ChatMessage[]): string {
+function transcript(messages: ChatMessage[], maxResult: number): string {
   return messages
     .map((m) => {
       if (m.role === 'user') {
@@ -114,7 +115,8 @@ function transcript(messages: ChatMessage[]): string {
         const calls = (m.toolCalls ?? []).map((tc) => `[调用 ${tc.name} ${clip(JSON.stringify(tc.args), 600)}]`).join('\n')
         return `【助手】${m.content}${calls ? `\n${calls}` : ''}`
       }
-      return `【工具结果 ${m.name}${m.isError ? ' 失败' : ''}】${clip(m.content, 1500)}`
+      // 保留首尾：命令输出的报错通常在末尾
+      return `【工具结果 ${m.name}${m.isError ? ' 失败' : ''}】${truncate(m.content, maxResult)}`
     })
     .join('\n\n')
 }
@@ -124,6 +126,7 @@ const SUMMARY_PROMPT = `你负责压缩一段 AI 助手与用户的工作对话�
 2. 已完成的工作与关键结论
 3. 涉及的文件路径、命令、配置、报错信息等具体细节
 4. 尚未完成的事项和下一步计划
+较长的工具结果在记录里只保留了首尾（中间标有“已截断”）。读过的文件要写明路径和看到了哪些部分，没看到的部分不要写成已知内容。
 只输出摘要本身，不要寒暄。`
 
 /** 压缩成功返回 true；没有可压缩的内容（如只有一条超长消息）返回 false */
@@ -143,15 +146,22 @@ async function compactConversation(conv: Conversation, req: Omit<LLMRequest, 'sy
   }
   if (cut <= from) return false
   const prev = conv.compact ? `【更早对话的摘要】\n${conv.compact.summary}\n\n` : ''
-  const body = clip(prev + transcript(conv.messages.slice(from, cut)), 400000)
-  const res = await callLLM({
-    ...req,
-    maxTokens: Math.min(req.maxTokens, 8000),
-    thinking: 'off',
-    system: SUMMARY_PROMPT,
-    messages: [{ role: 'user', content: `<conversation>\n${body}\n</conversation>\n\n请输出摘要。` }],
-    tools: [],
-    onText: () => {}
+  const summarize = (maxResult: number) =>
+    callLLM({
+      ...req,
+      maxTokens: Math.min(req.maxTokens, 8000),
+      thinking: 'off',
+      system: SUMMARY_PROMPT,
+      messages: [
+        { role: 'user', content: `<conversation>\n${clip(prev + transcript(conv.messages.slice(from, cut), maxResult), 400000)}\n</conversation>\n\n请输出摘要。` }
+      ],
+      tools: [],
+      onText: () => {}
+    })
+  // 摘要请求自身超出模型窗口时（一步里输出很多，或本次压缩就是由超限触发的），收紧每条工具结果的上限再试一次
+  const res = await summarize(8000).catch((e) => {
+    if (!isContextOverflow(e)) throw e
+    return summarize(1500)
   })
   conv.compact = { upto: cut, summary: res.content.trim() }
   return true
