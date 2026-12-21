@@ -1,5 +1,6 @@
 import { BrowserWindow, WebContentsView, session, type Session, type WebContents } from 'electron'
 import type { BrowserState, Rect } from '@shared/types'
+import { isMac, isWin } from './platform'
 
 // 内置浏览器：每个标签页是一个 WebContentsView，叠加在主窗口右侧分栏的占位区域上。
 // 标签页按会话隔离（每个会话有自己的一组标签页），只显示当前会话的激活标签页。
@@ -28,8 +29,10 @@ const boundsWaiters: (() => void)[] = []
 
 const wc = (t: Tab) => t.view.webContents
 
-const CHROME_UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36`
-const FIREFOX_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:146.0) Gecko/20100101 Firefox/146.0'
+// UA 里的系统标识要和真实平台一致，否则与 navigator.platform 对不上，更容易被判定为异常浏览器
+const UA_OS = isWin ? 'Windows NT 10.0; Win64; x64' : isMac ? 'Macintosh; Intel Mac OS X 10_15_7' : 'X11; Linux x86_64'
+const CHROME_UA = `Mozilla/5.0 (${UA_OS}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${process.versions.chrome} Safari/537.36`
+const FIREFOX_UA = `Mozilla/5.0 (${UA_OS.replace('10_15_7', '10.15')}; rv:146.0) Gecko/20100101 Firefox/146.0`
 const isGoogleLogin = (url: string) => url.startsWith('https://accounts.google.com/')
 
 function getSession() {

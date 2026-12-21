@@ -4,7 +4,7 @@
 
 ## 1. 项目目标
 
-这是一个类似 Claude Desktop 的 Windows 桌面应用，只给我个人用。
+这是一个类似 Claude Desktop 的桌面应用，只给我个人用。最初只支持 Windows，后来加了 macOS / Linux 支持（见第 9 节；下文未特别说明的平台细节都是 Windows 的）。
 
 原始需求：
 
@@ -281,3 +281,42 @@ npm install
 1. 实测 Computer Use：让 LLM 截图、打开记事本并输入中文、快捷键操作。
 2. 实测 MCP：设置 → MCP 填入示例（filesystem），确认状态为已连接、工具权限页出现分组，并让 LLM 调用。
 3. 可选：多显示器支持、browser_network、highlight.js 按需加载。
+
+## 9. macOS / Linux 支持
+
+平台判断集中在 `src/main/platform.ts`（`isWin` / `isMac` / `OS_NAME` / `SHELL_NAME` / `fixPath`），渲染进程用 `window.api.platform`。
+
+### 打包
+
+```bash
+npm run dist:mac     # 在 Mac 上执行，生成 dmg + zip（默认只打本机架构，另一架构加 -- --x64 或 -- --arm64）
+npm run dist:linux   # 生成 x64 的 AppImage + deb
+npm run release:mac / release:linux   # 打包并上传到 GitHub Release，环境变量同 Windows 发版
+```
+
+- macOS 包只能在 Mac 上打。没有 Developer ID 证书，所以包未经公证：从网上下载后首次打开会被系统拦截，要到 系统设置 → 隐私与安全性 里点“仍要打开”（macOS 15 起右键“打开”已不能绕过），或执行 `xattr -cr "/Applications/Panda Agent CC.app"`。
+- Linux 包的架构写在脚本里（`--x64`），要 arm64 用 `npx electron-builder --linux --arm64`。
+- 没有 `build/` 图标目录，三个平台用的都是 Electron 默认图标。
+
+### 各平台差异
+
+| 功能 | Windows | macOS | Linux |
+|---|---|---|---|
+| `shell_exec` | `powershell.exe`，`taskkill /T /F` 结束进程树 | `zsh -c`，独立进程组，`SIGKILL` 整组 | `bash -c`，同 macOS |
+| 打开终端 | `wt.exe` → PowerShell | `open -a Terminal` | 依次尝试 `x-terminal-emulator`、`gnome-terminal`、`konsole`、`xfce4-terminal`、`xterm` |
+| 鼠标键盘驱动 | 常驻 PowerShell + SendInput | 常驻 `osascript`（JXA）+ CGEvent，坐标单位是点 | 每条命令调一次 `xdotool`，仅 X11，需要用户自己安装 |
+| 窗口按钮 | 右上角叠加 | 左上角红绿灯（`trafficLightPosition`），菜单栏左侧留 84px | 右上角叠加 |
+| 检查更新 | 下载并安装 | 只提示并打开 Release 页（自动安装需要 Developer ID 签名） | AppImage / deb 走 electron-updater |
+
+- `fixPath()`：macOS / Linux 从桌面启动时拿不到 shell 配置里的 PATH，启动时跑一次 `$SHELL -ilc /usr/bin/env` 取回，之后再连 MCP。
+- macOS 权限：鼠标键盘需要“辅助功能”，截屏需要“录屏与系统录音”，没授权时工具会返回带路径的中文提示。未签名的包每次重装后可能要重新授权。
+- 退出清理（SSH、驱动、MCP）在 `will-quit` 里做，因为 macOS 上 Cmd+Q 不触发 `window-all-closed`。
+- 内置浏览器的 UA 按平台生成。数据目录：macOS `~/Library/Application Support/Panda Agent CC`，Linux `~/.config/Panda Agent CC`。
+
+### 验证情况
+
+- [x] typecheck、`electron-vite build` 通过。
+- [x] macOS：`shell_exec`（退出码、超时与中断结束进程组）、`fixPath`、JXA 驱动的协议和生成的事件序列（事件只记录、未实际发出）已用脚本测过。
+- [ ] `npm run dist:mac` 还没有完整跑通过（只跑到组装 .app，未产出 dmg）。
+- [ ] macOS 上真实点击 / 输入（需要先授权辅助功能）、红绿灯与菜单栏的对齐。
+- [ ] Linux 全部未实测：打包、窗口按钮叠加、xdotool 驱动。Ubuntu 24.04 上 AppImage 可能因沙箱限制起不来，优先用 deb。

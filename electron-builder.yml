@@ -14,6 +14,19 @@ nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
   shortcutName: Panda Agent CC
+mac:
+  category: public.app-category.developer-tools
+  # zip 供 latest-mac.yml（检查更新）使用，dmg 用于安装
+  target:
+    - dmg
+    - zip
+linux:
+  executableName: panda-agent-cc
+  category: Development
+  maintainer: aaabigfish
+  target:
+    - AppImage
+    - deb
 npmRebuild: false
 publish:
   provider: github

@@ -1,5 +1,8 @@
-import { app, BrowserWindow, dialog, type MessageBoxOptions } from 'electron'
+import { app, BrowserWindow, dialog, shell, type MessageBoxOptions } from 'electron'
 import { autoUpdater } from 'electron-updater'
+import { isMac } from './platform'
+
+const RELEASES_URL = 'https://github.com/aaabigfish/Panda-Agent-CC/releases/latest'
 
 let busy = false
 
@@ -25,6 +28,20 @@ export async function checkForUpdates(win: BrowserWindow | null): Promise<void> 
     const latest = r?.updateInfo.version
     if (!r?.isUpdateAvailable || !latest) {
       await box(win, { type: 'info', title: '检查更新', message: '已是最新版本', detail: `当前版本 ${app.getVersion()}` })
+      return
+    }
+    if (isMac) {
+      // macOS 的自动安装（Squirrel.Mac）要求应用有 Developer ID 签名，未签名的包只能手动下载 dmg 覆盖安装
+      const { response } = await box(win, {
+        type: 'info',
+        title: '发现新版本',
+        message: `发现新版本 ${latest}（当前 ${app.getVersion()}）`,
+        detail: '请在下载页获取新的 dmg 安装包，覆盖安装即可。',
+        buttons: ['打开下载页', '取消'],
+        defaultId: 0,
+        cancelId: 1
+      })
+      if (response === 0) await shell.openExternal(RELEASES_URL)
       return
     }
     const { response } = await box(win, {

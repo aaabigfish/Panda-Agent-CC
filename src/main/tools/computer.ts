@@ -1,5 +1,14 @@
 import * as pc from '../computer'
+import { isMac, isWin } from '../platform'
 import type { ToolDef, ToolOutput } from './types'
+
+// 快捷键的修饰键因系统而异，示例要给当前系统能用的
+const MOD = isMac ? 'cmd' : 'ctrl'
+const KEY_EXAMPLES = isMac
+  ? '"enter"、"cmd+c"、"cmd+tab"、"cmd+space"、"cmd+shift+4"、"f5"（修饰键：cmd、ctrl、alt 即 option、shift）'
+  : isWin
+    ? '"enter"、"ctrl+c"、"alt+tab"、"win+r"、"ctrl+shift+esc"、"f5"'
+    : '"enter"、"ctrl+c"、"alt+tab"、"super"、"ctrl+alt+t"、"f5"'
 
 const xy = {
   x: { type: 'number', description: '截图坐标系中的 X（像素）' },
@@ -112,8 +121,7 @@ export const computerTools: ToolDef[] = [
   },
   {
     name: 'computer_key',
-    description:
-      '按下键盘按键或组合键，如 "enter"、"ctrl+c"、"alt+tab"、"win+r"、"ctrl+shift+esc"、"f5"。多个组合用空格分隔将依次按下，如 "ctrl+a ctrl+c"。',
+    description: `按下键盘按键或组合键，如 ${KEY_EXAMPLES}。多个组合用空格分隔将依次按下，如 "${MOD}+a ${MOD}+c"。`,
     schema: { type: 'object', properties: { keys: { type: 'string' }, ...shotProp }, required: ['keys'] },
     dangerous: true,
     async run({ keys, screenshot }) {

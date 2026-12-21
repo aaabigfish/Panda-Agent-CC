@@ -10,9 +10,10 @@ interface Props {
   onMenuOpen: (open: boolean) => void
 }
 
-/** 顶部菜单栏：占满窗口宽度，右侧留出系统窗口按钮的位置 */
+/** 顶部菜单栏：占满窗口宽度，给系统窗口按钮留出位置（macOS 的红绿灯在左侧，Windows / Linux 的按钮在右侧） */
 export default function MenuBar({ onSettings, onAbout, onMenuOpen }: Props) {
   const [helpOpen, setHelpOpen] = useState(false)
+  const inset = window.api.platform === 'darwin' ? 'pl-[84px] pr-3' : 'pl-3 pr-[150px]'
 
   useEffect(() => onMenuOpen(helpOpen), [helpOpen, onMenuOpen])
 
@@ -37,7 +38,7 @@ export default function MenuBar({ onSettings, onAbout, onMenuOpen }: Props) {
   }
 
   return (
-    <div className="drag h-10 shrink-0 flex items-center gap-1 pl-3 pr-[150px] bg-panel border-b border-line">
+    <div className={`drag h-10 shrink-0 flex items-center gap-1 ${inset} bg-panel border-b border-line`}>
       <span className="w-6 h-6 mr-1.5 rounded-md bg-accent text-white text-[10px] font-bold flex items-center justify-center">PA</span>
       <span className="font-serif text-[15px] tracking-tight mr-3">Panda Agent</span>
       <button className={item} onClick={onSettings}>
