@@ -72,11 +72,15 @@ export default function BrowserPanel({ convId, hidden, onClose }: Props) {
     window.addEventListener('mouseup', up)
   }
 
-  const go = () => {
+  const go = async () => {
     setEditing(false)
     if (!addr.trim()) return
-    if (active) b().navigate(active.id, addr)
-    else b().newTab(convId, addr)
+    try {
+      if (active) await b().navigate(active.id, addr)
+      else await b().newTab(convId, addr)
+    } catch (e) {
+      alert((e as Error).message.replace(/^Error invoking remote method '[^']+': (Error: )?/, ''))
+    }
   }
 
   return (
