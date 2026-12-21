@@ -27,6 +27,7 @@
 
 - Electron 33 + electron-vite 2 + React 18 + TypeScript 5.7
 - Tailwind v4：通过 `@tailwindcss/vite` 接入，主题色在 `styles.css` 里用 `@theme` 定义，视觉上对齐 Claude Desktop 暗色主题（暖灰底 `#262624`、Claude 橙 `#d97757`、AI 回复用衬线字体）。新增颜色请用语义变量：`bg/panel/card/hover/line/fg/sub/mute/accent/success/danger/warning/code`，不要再写 `red-400` 这类硬编码颜色；按钮类有 `.btn`、`.btn-primary`、`.btn-danger`
+- 主题：`Settings.theme` 为 `dark` / `light` / `system`。`system` 由渲染层（`SettingsDialog.tsx` 的 `applyTheme`）按 `prefers-color-scheme` 换算成深色或浅色，并监听系统切换；主进程的 `win:theme` 只会收到 `dark` 或 `light`。
 - 启动恢复：`App.tsx` 用渲染进程 localStorage 记 `lastConvId` / `lastProjectId`，启动时优先恢复上次会话（含所属项目），会话已删则回退到上次项目；`restoredRef` 保证恢复完成前不会覆盖已存的值
 - LLM：
   - `@anthropic-ai/sdk`，用 `messages.stream`
