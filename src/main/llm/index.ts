@@ -47,6 +47,8 @@ export interface LLMResult {
   content: string
   thinking?: ThinkingBlock[]
   toolCalls: ToolCall[]
+  /** 输出达到 max_tokens 被截断；此时最后一个工具调用的参数可能不完整 */
+  truncated?: boolean
   usage?: Usage
 }
 
@@ -246,7 +248,7 @@ async function callAnthropic(req: CallReq): Promise<LLMResult> {
     outputTokens: u.output_tokens,
     cacheReadTokens: cacheRead || undefined
   }
-  return { content, thinking: thinking.length ? thinking : undefined, toolCalls, usage }
+  return { content, thinking: thinking.length ? thinking : undefined, toolCalls, truncated: msg.stop_reason === 'max_tokens', usage }
 }
 
 // ---------------- OpenAI 兼容（OpenAI / DeepSeek / 其他） ----------------
@@ -331,6 +333,7 @@ async function callOpenAI(req: CallReq): Promise<LLMResult> {
   let reasoning = ''
   const partial: { id: string; name: string; args: string }[] = []
   let usage: Usage | undefined
+  let truncated = false
   for await (const chunk of stream) {
     // 开启 include_usage 后，最后一个 chunk 的 choices 为空、只带 usage
     if (chunk.usage) {
@@ -341,6 +344,7 @@ async function callOpenAI(req: CallReq): Promise<LLMResult> {
         cacheReadTokens: cached || undefined
       }
     }
+    if (chunk.choices[0]?.finish_reason === 'length') truncated = true
     const delta = chunk.choices[0]?.delta
     if (!delta) continue
     // DeepSeek / Qwen 等返回 reasoning_content，OpenRouter 等返回 reasoning
@@ -369,5 +373,5 @@ async function callOpenAI(req: CallReq): Promise<LLMResult> {
     }
     return { id: p.id || `call_${Date.now()}_${i}`, name: p.name, args }
   })
-  return { content, thinking: reasoning ? [{ text: reasoning }] : undefined, toolCalls, usage }
+  return { content, thinking: reasoning ? [{ text: reasoning }] : undefined, toolCalls, truncated, usage }
 }

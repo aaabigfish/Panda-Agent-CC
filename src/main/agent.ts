@@ -299,13 +299,16 @@ export async function runAgent(
       })
       if (!res.toolCalls.length) break
 
-      for (const tc of res.toolCalls) {
+      for (const [i, tc] of res.toolCalls.entries()) {
         if (ac.signal.aborted) throw new Error('aborted')
         const tool = findTool(tc.name)
         let content: string
         let images: ImageBlock[] | undefined
         let isError = false
         try {
+          // 输出被截断时最后一个调用的参数不完整（Anthropic SDK 会把半截 JSON 容错解析成缺字段、数字变短的对象），不能执行
+          if (res.truncated && i === res.toolCalls.length - 1)
+            throw new Error('输出达到 max_tokens 上限被截断，这个工具调用的参数不完整，没有执行。请拆成更小的步骤重试（例如分多次写入）')
           if (!tool) throw new Error(`未知工具: ${tc.name}`)
           // 运行中用户可能点了"始终允许/全部允许"，读最新设置
           const latest = await getSettings()
