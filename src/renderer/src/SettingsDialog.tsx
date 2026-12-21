@@ -9,15 +9,28 @@ interface Props {
 
 const TABS = ['模型', '外观', '工作目录', 'SSH 主机', 'MCP', '工具权限'] as const
 
-const THEMES: { value: Theme; label: string; bg: string; panel: string; fg: string }[] = [
-  { value: 'dark', label: '深色', bg: '#262624', panel: '#1f1e1d', fg: '#f5f4ef' },
-  { value: 'light', label: '浅色', bg: '#faf9f5', panel: '#f0eee6', fg: '#141413' }
+const DARK = { bg: '#262624', panel: '#1f1e1d', fg: '#f5f4ef' }
+const LIGHT = { bg: '#faf9f5', panel: '#f0eee6', fg: '#141413' }
+const THEMES: { value: Theme; label: string; preview: (typeof DARK)[] }[] = [
+  { value: 'dark', label: '深色', preview: [DARK] },
+  { value: 'light', label: '浅色', preview: [LIGHT] },
+  { value: 'system', label: '跟随系统', preview: [LIGHT, DARK] }
 ]
 
+const systemDark = window.matchMedia('(prefers-color-scheme: dark)')
+let applied: Theme = 'dark'
+
 export function applyTheme(theme: Theme) {
-  document.documentElement.dataset.theme = theme
-  void window.api.setTheme(theme)
+  applied = theme
+  const resolved = theme === 'system' ? (systemDark.matches ? 'dark' : 'light') : theme
+  document.documentElement.dataset.theme = resolved
+  void window.api.setTheme(resolved)
 }
+
+// 跟随系统时，系统切换深浅色后重新应用
+systemDark.addEventListener('change', () => {
+  if (applied === 'system') applyTheme('system')
+})
 
 const MCP_EXAMPLE = `{
   "mcpServers": {
@@ -331,13 +344,17 @@ export default function SettingsDialog({ settings, onSave, onClose }: Props) {
                           applyTheme(t.value)
                         }}
                       >
-                        <div className="h-20 rounded-lg overflow-hidden flex" style={{ background: t.bg }}>
-                          <div className="w-10" style={{ background: t.panel }} />
-                          <div className="flex-1 p-2 space-y-1.5">
-                            <div className="h-1.5 w-3/4 rounded" style={{ background: t.fg, opacity: 0.6 }} />
-                            <div className="h-1.5 w-1/2 rounded" style={{ background: t.fg, opacity: 0.35 }} />
-                            <div className="h-1.5 w-2/3 rounded bg-accent" />
-                          </div>
+                        <div className="h-20 rounded-lg overflow-hidden flex">
+                          {t.preview.map((c) => (
+                            <div key={c.bg} className="flex-1 flex" style={{ background: c.bg }}>
+                              <div className="w-[28%]" style={{ background: c.panel }} />
+                              <div className="flex-1 p-2 space-y-1.5">
+                                <div className="h-1.5 w-3/4 rounded" style={{ background: c.fg, opacity: 0.6 }} />
+                                <div className="h-1.5 w-1/2 rounded" style={{ background: c.fg, opacity: 0.35 }} />
+                                <div className="h-1.5 w-2/3 rounded bg-accent" />
+                              </div>
+                            </div>
+                          ))}
                         </div>
                         <div className="px-1 pt-1.5 text-[13px]">{t.label}</div>
                       </button>

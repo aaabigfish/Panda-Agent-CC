@@ -25,7 +25,8 @@ export type PermissionMode = 'auto' | 'ask' | 'deny'
 
 export type Language = 'zh' | 'en'
 
-export type Theme = 'dark' | 'light'
+/** system：跟随操作系统的深浅色 */
+export type Theme = 'dark' | 'light' | 'system'
 
 export interface AppInfo {
   name: string
