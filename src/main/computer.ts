@@ -362,8 +362,9 @@ function check(x: number, y: number) {
 
 export async function captureScreen() {
   const g = geometry()
-  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: g.width, height: g.height } })
-  // 未授权时 macOS 不报错，只给出不含其他应用窗口的画面，所以要主动检查（上面的 getSources 会让应用出现在授权列表里）
+  // getSources 失败时 reject 的不是 Error（没有 message），这里吞掉，统一由下面的检查给出可读的报错
+  const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: g.width, height: g.height } }).catch(() => [])
+  // 未授权时 macOS 上 getSources 要么失败，要么只给出不含其他应用窗口的画面，所以要主动检查（上面的调用会让应用出现在授权列表里）
   if (isMac && systemPreferences.getMediaAccessStatus('screen') !== 'granted')
     throw new Error('没有屏幕录制权限，无法截屏：请在 系统设置 → 隐私与安全性 → 录屏与系统录音 中允许 Panda Agent CC，然后重启应用')
   const src = sources.find((s) => s.display_id === String(g.display.id)) ?? sources[0]
