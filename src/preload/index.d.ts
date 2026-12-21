@@ -1,4 +1,4 @@
-import type { AgentEvent, AppInfo, Attachment, BrowserState, ConfirmRequest, Conversation, ConversationMeta, ConversationPatch, McpServerStatus, Project, ProviderConfig, Rect, Settings, Theme, ToolInfo } from '../shared/types'
+import type { AgentEvent, AppInfo, AskAnswer, AskRequest, Attachment, BgTask, BrowserState, ConfirmRequest, Conversation, ConversationMeta, ConversationPatch, McpServerStatus, Project, ProviderConfig, Rect, Settings, Theme, ToolInfo } from '../shared/types'
 
 export interface BrowserApi {
   getState(convId: string): Promise<BrowserState>
@@ -12,6 +12,15 @@ export interface BrowserApi {
   nav(id: number, action: 'back' | 'forward' | 'reload' | 'stop'): Promise<void>
   onState(cb: (s: BrowserState) => void): () => void
   onShow(cb: (convId: string) => void): () => void
+}
+
+export interface TasksApi {
+  list(convId: string): Promise<BgTask[]>
+  output(id: string): Promise<string>
+  kill(id: string): Promise<void>
+  killAll(convId: string): Promise<void>
+  /** 某个会话的任务列表发生变化 */
+  onChanged(cb: (convId: string) => void): () => void
 }
 
 export interface Api {
@@ -46,9 +55,15 @@ export interface Api {
   send(convId: string, projectId: string | undefined, text: string, attachments?: Attachment[]): Promise<void>
   stop(convId: string): Promise<void>
   confirm(requestId: string, ok: boolean): Promise<void>
+  /** 回答 ask_user 工具的提问；null 表示跳过 */
+  answer(requestId: string, answer: AskAnswer): Promise<void>
+  onAsk(cb: (convId: string, r: AskRequest) => void): () => void
+  /** 提问已结束（已回答或运行被中止），界面应移除该卡片 */
+  onAskDone(cb: (requestId: string) => void): () => void
   pickDir(): Promise<string | null>
   pickFile(): Promise<string | null>
   browser: BrowserApi
+  tasks: TasksApi
   onEvent(cb: (convId: string, e: AgentEvent) => void): () => void
   onConfirm(cb: (convId: string, r: ConfirmRequest) => void): () => void
 }

@@ -1,7 +1,7 @@
 {
   "name": "panda-agent-cc",
   "productName": "Panda Agent CC",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Personal AI agent desktop app",
   "main": "./out/main/index.js",
   "author": "me",

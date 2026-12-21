@@ -10,7 +10,10 @@ import { closeMcp, mcpStatus, reloadMcp } from './mcp'
 import { fixPath, isMac, isWin } from './platform'
 import { getSettings, saveSettings } from './settings'
 import { deleteConversation, deleteProject, getConversation, listConversations, listProjects, saveProject, searchConversations, updateConversation } from './store'
+import { killAllTasks, killConvTasks, killTask, listTasks, taskOutput } from './tasks'
 import { toolInfos } from './tools'
+import { resolveAsk } from './tools/ask'
+import type { AskAnswer } from '@shared/types'
 import { closeAllSsh } from './tools/ssh'
 import { checkForUpdates } from './updater'
 
@@ -117,6 +120,7 @@ function registerIpc() {
   ipcMain.handle('conv:delete', (_e, id: string) => {
     discardAgent(id)
     browser.closeConv(id)
+    killConvTasks(id, true)
     return deleteConversation(id)
   })
   ipcMain.handle('shell:openPath', (_e, path: string) => shell.openPath(path))
@@ -128,7 +132,10 @@ function registerIpc() {
     // 先停掉项目下正在运行的会话，否则它们会把刚删掉的会话文件写回来
     for (const c of await listConversations()) if (c.projectId === id) discardAgent(c.id)
     const ids = await deleteProject(id)
-    ids.forEach(browser.closeConv)
+    ids.forEach((cid) => {
+      browser.closeConv(cid)
+      killConvTasks(cid, true)
+    })
   })
 
   ipcMain.handle('agent:send', (_e, convId: string, projectId: string | undefined, text: string, attachments?: Attachment[]) => {
@@ -139,6 +146,7 @@ function registerIpc() {
   })
   ipcMain.handle('agent:stop', (_e, convId: string) => stopAgent(convId))
   ipcMain.handle('agent:confirm-response', (_e, requestId: string, ok: boolean) => resolveConfirm(requestId, ok))
+  ipcMain.handle('agent:ask-response', (_e, requestId: string, answer: AskAnswer) => resolveAsk(requestId, answer))
 
   ipcMain.handle('dialog:pickDir', async () => {
     const r = await dialog.showOpenDialog(win!, { properties: ['openDirectory'] })
@@ -157,6 +165,11 @@ function registerIpc() {
   ipcMain.handle('browser:activate', (_e, id: number) => browser.activateTab(id))
   ipcMain.handle('browser:navigate', (_e, id: number, url: string) => browser.navigate(id, url))
   ipcMain.handle('browser:nav', (_e, id: number, action: 'back' | 'forward' | 'reload' | 'stop') => browser.nav(id, action))
+
+  ipcMain.handle('tasks:list', (_e, convId: string) => listTasks(convId))
+  ipcMain.handle('tasks:output', (_e, id: string) => taskOutput(id))
+  ipcMain.handle('tasks:kill', (_e, id: string) => killTask(id))
+  ipcMain.handle('tasks:killAll', (_e, convId: string) => killConvTasks(convId))
 }
 
 app.whenReady().then(() => {
@@ -174,6 +187,7 @@ app.on('window-all-closed', () => app.quit())
 // 清理放在 will-quit：macOS 上 Cmd+Q 退出时不会触发 window-all-closed
 app.on('will-quit', () => {
   closeAllSsh()
+  killAllTasks()
   stopDriver()
   void closeMcp()
 })

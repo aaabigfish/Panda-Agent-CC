@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { Attachment, ChatMessage, ConfirmRequest, ConversationMeta, ConversationPatch, Project, Settings } from '@shared/types'
-import BrowserPanel from './BrowserPanel'
+import type { AskRequest, Attachment, BgTask, ChatMessage, ConfirmRequest, ConversationMeta, ConversationPatch, Project, Settings } from '@shared/types'
 import Chat from './Chat'
 import ConfirmDialog, { type ConfirmAnswer } from './ConfirmDialog'
 import ContextMenu, { type MenuEntry } from './ContextMenu'
@@ -9,6 +8,7 @@ import MenuBar, { AboutDialog } from './MenuBar'
 import ProjectDialog from './ProjectDialog'
 import SearchDialog from './SearchDialog'
 import SettingsDialog, { applyTheme } from './SettingsDialog'
+import SidePanel, { type PanelTab } from './SidePanel'
 
 // 随系统变化的界面文案
 const { platform } = window.api
@@ -28,8 +28,11 @@ export default function App() {
   const [running, setRunning] = useState<Set<string>>(new Set())
   const [error, setError] = useState('')
   const [confirms, setConfirms] = useState<{ convId: string; req: ConfirmRequest }[]>([])
+  const [asks, setAsks] = useState<{ convId: string; req: AskRequest }[]>([])
   const [showSettings, setShowSettings] = useState(false)
   const [browserConvs, setBrowserConvs] = useState<Set<string>>(new Set())
+  const [panelTab, setPanelTab] = useState<PanelTab>('browser')
+  const [tasks, setTasks] = useState<BgTask[]>([])
   // 未发送消息的新会话也需要一个 ID（用于绑定浏览器标签页），首次发送后正式成为该会话的 ID
   const [draftId, setDraftId] = useState(() => crypto.randomUUID())
   const [projects, setProjects] = useState<Project[]>([])
@@ -127,10 +130,17 @@ export default function App() {
       }
     })
     const offConfirm = window.api.onConfirm((convId, req) => setConfirms((c) => [...c, { convId, req }]))
-    const offShow = window.api.browser.onShow((convId) => setBrowserConvs((s) => new Set(s).add(convId)))
+    const offAsk = window.api.onAsk((convId, req) => setAsks((a) => [...a, { convId, req }]))
+    const offAskDone = window.api.onAskDone((rid) => setAsks((a) => a.filter((x) => x.req.requestId !== rid)))
+    const offShow = window.api.browser.onShow((convId) => {
+      setBrowserConvs((s) => new Set(s).add(convId))
+      if (convId === activeRef.current) setPanelTab('browser')
+    })
     return () => {
       offEvent()
       offConfirm()
+      offAsk()
+      offAskDone()
       offShow()
     }
   }, [refreshConvs, refreshProjects])
@@ -201,6 +211,18 @@ export default function App() {
     window.api.browser.setConv(convKey)
   }, [convKey])
 
+  // 当前会话的后台任务
+  useEffect(() => {
+    let alive = true
+    const load = () => window.api.tasks.list(convKey).then((l) => alive && setTasks(l))
+    load()
+    const off = window.api.tasks.onChanged((id) => id === convKey && load())
+    return () => {
+      alive = false
+      off()
+    }
+  }, [convKey])
+
   useEffect(() => {
     if (!restoredRef.current) return
     if (activeId) localStorage.setItem('lastConvId', activeId)
@@ -228,6 +250,13 @@ export default function App() {
       else n.add(convKey)
       return n
     })
+
+  /** 打开/切换右侧面板的某个标签；已在该标签上则收起 */
+  const togglePanel = (t: PanelTab) => {
+    if (browserOpen && panelTab === t) return toggleBrowser()
+    setPanelTab(t)
+    if (!browserOpen) toggleBrowser()
+  }
 
   const renderConv = (c: ConversationMeta) => (
     <div
@@ -514,13 +543,20 @@ export default function App() {
         error={error}
         onSend={send}
         onStop={() => activeId && window.api.stop(activeId)}
-        browserOpen={browserOpen}
-        onToggleBrowser={toggleBrowser}
+        browserOpen={browserOpen && panelTab === 'browser'}
+        onToggleBrowser={() => togglePanel('browser')}
+        tasksOpen={browserOpen && panelTab === 'tasks'}
+        ask={asks.find((a) => a.convId === activeId)?.req}
+        tasks={tasks}
+        onToggleTasks={() => togglePanel('tasks')}
       />
 
       {browserOpen && (
-        <BrowserPanel
+        <SidePanel
           convId={convKey}
+          tab={panelTab}
+          onTab={setPanelTab}
+          tasks={tasks}
           hidden={!!confirms[0] || showSettings || !!projectDialog || showSearch || showAbout || menuOpen}
           onClose={toggleBrowser}
         />

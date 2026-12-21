@@ -6,15 +6,12 @@ const b = () => window.api.browser
 interface Props {
   /** 当前会话，标签页按会话隔离 */
   convId: string
-  /** 有弹窗时隐藏原生网页视图（WebContentsView 总是盖在 DOM 之上） */
+  /** 有弹窗、拖拽或切到其他标签时隐藏原生网页视图（WebContentsView 总是盖在 DOM 之上） */
   hidden: boolean
-  onClose: () => void
 }
 
-export default function BrowserPanel({ convId, hidden, onClose }: Props) {
+export default function BrowserPanel({ convId, hidden }: Props) {
   const [state, setState] = useState<BrowserState>({ convId, tabs: [], activeId: null })
-  const [width, setWidth] = useState(() => Number(localStorage.getItem('browserWidth')) || 640)
-  const [dragging, setDragging] = useState(false)
   const [addr, setAddr] = useState('')
   const [editing, setEditing] = useState(false)
   const hostRef = useRef<HTMLDivElement>(null)
@@ -31,7 +28,7 @@ export default function BrowserPanel({ convId, hidden, onClose }: Props) {
   }, [active?.url, editing])
 
   // 把占位区域的位置同步给主进程，让 WebContentsView 贴合
-  const showView = !hidden && !dragging && !!active
+  const showView = !hidden && !!active
   useLayoutEffect(() => {
     const el = hostRef.current
     if (!el || !showView) {
@@ -50,27 +47,9 @@ export default function BrowserPanel({ convId, hidden, onClose }: Props) {
       ro.disconnect()
       window.removeEventListener('resize', sync)
     }
-  }, [showView, width])
+  }, [showView])
 
   useEffect(() => () => void b().setBounds(null), [])
-
-  const startDrag = (e: React.MouseEvent) => {
-    e.preventDefault()
-    setDragging(true)
-    let w = width
-    const move = (ev: MouseEvent) => {
-      w = Math.min(Math.max(window.innerWidth - ev.clientX, 360), window.innerWidth - 560)
-      setWidth(w)
-    }
-    const up = () => {
-      setDragging(false)
-      localStorage.setItem('browserWidth', String(w))
-      window.removeEventListener('mousemove', move)
-      window.removeEventListener('mouseup', up)
-    }
-    window.addEventListener('mousemove', move)
-    window.addEventListener('mouseup', up)
-  }
 
   const go = async () => {
     setEditing(false)
@@ -84,11 +63,9 @@ export default function BrowserPanel({ convId, hidden, onClose }: Props) {
   }
 
   return (
-    <section className="relative shrink-0 flex flex-col border-l border-line bg-panel" style={{ width }}>
-      <div className="absolute left-0 top-0 bottom-0 w-1.5 -ml-0.5 cursor-col-resize hover:bg-accent/50 z-10" onMouseDown={startDrag} />
-
+    <div className="flex-1 min-h-0 flex flex-col">
       {/* 标签栏 */}
-      <div className="drag h-10 shrink-0 flex items-end gap-1 pl-2 pr-2 pt-1.5 overflow-x-auto">
+      <div className="h-9 shrink-0 flex items-end gap-1 pl-2 pr-2 pt-1 overflow-x-auto">
         {(state.convId === convId ? state.tabs : []).map((t) => (
           <div
             key={t.id}
@@ -113,10 +90,6 @@ export default function BrowserPanel({ convId, hidden, onClose }: Props) {
         ))}
         <button className="h-full px-2 text-mute hover:text-fg" title="新标签页" onClick={() => b().newTab(convId)}>
           +
-        </button>
-        <div className="flex-1" />
-        <button className="h-full px-2 text-mute hover:text-fg" title="收起浏览器" onClick={onClose}>
-          »
         </button>
       </div>
 
@@ -160,7 +133,7 @@ export default function BrowserPanel({ convId, hidden, onClose }: Props) {
         )}
         {active && !showView && <div className="h-full flex items-center justify-center text-mute text-sm">{active.title}</div>}
       </div>
-    </section>
+    </div>
   )
 }
 

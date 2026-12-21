@@ -11,7 +11,6 @@ import { deleteConversation, getConversation, getProject, saveConversation } fro
 import { findTool, getTools, permissionOf } from './tools'
 import { truncate } from './tools/types'
 
-const MAX_STEPS = 50
 interface Run {
   ac: AbortController
   /** 会话已被删除：这次运行不能再把会话文件写回去 */
@@ -203,6 +202,9 @@ ${project}- 允许访问的本地目录: ${allowedDirs.join(', ') || '(无)'}
 - 本机桌面（computer_* 工具，主显示器）: 截图坐标系 ${screenSize()}。用于操作内置浏览器之外的桌面程序；网页任务优先用 browser_* 工具。先 computer_screenshot 看清界面再操作，坐标取截图上目标元素的中心；操作后核对返回的截图确认结果。
 - MCP 服务器: ${mcpContext()}
 
+# 交互
+- 需要用户在几个方案里选择、确认偏好或澄清需求时，调用 ask_user 工具给出可点击的选项（支持多选），不要在正文里列出 A/B/C 让用户手动输入。
+
 ${LANGUAGE_RULE[language]}`
 }
 
@@ -296,9 +298,12 @@ export async function runAgent(
       return ok
     }
 
-    for (let step = 0; step < MAX_STEPS; step++) {
+    const maxSteps = settings.maxSteps > 0 ? settings.maxSteps : Infinity
+    for (let step = 0; step < maxSteps; step++) {
       partial = ''
       if (settings.contextLimit > 0 && contextSize(conv) > settings.contextLimit) await compact()
+      let thinkStart = 0
+      let thinkEnd = 0
       const call = () =>
         callLLM({
           ...base,
@@ -309,7 +314,11 @@ export async function runAgent(
             partial += d
             emit({ type: 'text', delta: d })
           },
-          onThinking: (d) => emit({ type: 'thinking', delta: d })
+          onThinking: (d) => {
+            if (!thinkStart) thinkStart = Date.now()
+            thinkEnd = Date.now()
+            emit({ type: 'thinking', delta: d })
+          }
         })
       let res
       try {
@@ -325,6 +334,7 @@ export async function runAgent(
         role: 'assistant',
         content: res.content,
         thinking: res.thinking,
+        thinkingMs: thinkStart ? thinkEnd - thinkStart : undefined,
         toolCalls: res.toolCalls.length ? res.toolCalls : undefined,
         usage: res.usage
       })
@@ -364,7 +374,8 @@ export async function runAgent(
         }
         await push({ role: 'tool', toolCallId: tc.id, name: tc.name, content, isError, images })
       }
-      if (step === MAX_STEPS - 1) emit({ type: 'error', error: `已达到最大步数 ${MAX_STEPS}，自动停止` })
+      if (step === maxSteps - 1)
+        emit({ type: 'error', error: `已达到最大步数 ${maxSteps}，已暂停。发送"继续"可接着执行，或在设置里调大/设为 0 不限` })
     }
     emit({ type: 'done' })
   } catch (e) {

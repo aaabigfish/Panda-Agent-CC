@@ -309,6 +309,14 @@ export default function SettingsDialog({ settings, onSave, onClose }: Props) {
                       onChange={(e) => setS({ ...s, contextLimit: Math.max(0, Number(e.target.value) || 0) })}
                     />
                   </Field>
+                  <Field label="最大步数（0 = 不限）">
+                    <input
+                      className="input !w-32"
+                      type="number"
+                      value={s.maxSteps}
+                      onChange={(e) => setS({ ...s, maxSteps: Math.max(0, Number(e.target.value) || 0) })}
+                    />
+                  </Field>
                 </div>
                 <div className="text-xs text-mute -mt-2 leading-relaxed">
                   最大输出超过模型上限时会自动降到模型允许的值。上下文超过阈值时，较早的对话会由模型总结成摘要后再发送（界面仍保留完整记录）。请求失败会自动重试最多 10 次。

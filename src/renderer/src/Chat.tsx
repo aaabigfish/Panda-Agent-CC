@@ -2,7 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
-import type { Attachment, ChatMessage, Project, Settings, ThinkingEffort } from '@shared/types'
+import type { AskRequest, Attachment, BgTask, ChatMessage, Project, Settings, ThinkingEffort } from '@shared/types'
+import AskCard from './AskCard'
 import { fmtSize, readAttachment } from './attachments'
 import { PlusIcon } from './icons'
 
@@ -32,6 +33,12 @@ interface Props {
   onStop: () => void
   browserOpen: boolean
   onToggleBrowser: () => void
+  tasksOpen: boolean
+  /** 当前会话的后台任务 */
+  tasks: BgTask[]
+  onToggleTasks: () => void
+  /** 模型通过 ask_user 提出、等待回答的问题 */
+  ask?: AskRequest
 }
 
 function ChromeIcon() {
@@ -202,13 +209,34 @@ function AttachmentChip({ a, onRemove }: { a: Attachment; onRemove?: () => void 
   )
 }
 
-function ThinkingCard({ text, live }: { text: string; live?: boolean }) {
+/** active 期间每秒刷新，返回已持续的秒数 */
+function useElapsed(active: boolean) {
+  const start = useRef(0)
+  const [now, setNow] = useState(Date.now)
+  if (!active) start.current = 0
+  else if (!start.current) start.current = Date.now()
+  useEffect(() => {
+    if (!active) return
+    const t = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(t)
+  }, [active])
+  return active ? Math.max(0, Math.floor((now - start.current) / 1000)) : 0
+}
+
+function fmtDur(s: number) {
+  s = Math.round(s)
+  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`
+}
+
+function ThinkingCard({ text, live, ms }: { text: string; live?: boolean; ms?: number }) {
   const [open, setOpen] = useState(false)
+  const elapsed = useElapsed(!!live)
   if (!text) return null
+  const label = live ? `思考中… ${fmtDur(elapsed)}` : ms != null ? `思考了 ${fmtDur(Math.max(1, ms / 1000))}` : '思考过程'
   return (
     <div className="my-2 text-[13px]">
       <button className="flex items-center gap-1.5 text-mute hover:text-sub transition-colors" onClick={() => setOpen(!open)}>
-        <span className={live ? 'animate-pulse' : ''}>{live ? '思考中…' : '思考过程'}</span>
+        <span className={`tabular-nums ${live ? 'animate-pulse' : ''}`}>{label}</span>
         <span className={`text-[10px] transition-transform ${open ? 'rotate-90' : ''}`}>▶</span>
       </button>
       {(open || live) && (
@@ -222,7 +250,7 @@ function ThinkingCard({ text, live }: { text: string; live?: boolean }) {
   )
 }
 
-export default function Chat({ settings, project, onEditProject, onSettingsChange, messages, streaming, thinking, status, compactUpto, running, error, onSend, onStop, browserOpen, onToggleBrowser }: Props) {
+export default function Chat({ settings, project, onEditProject, onSettingsChange, messages, streaming, thinking, status, compactUpto, running, error, onSend, onStop, browserOpen, onToggleBrowser, tasksOpen, tasks: bgTasks, onToggleTasks, ask }: Props) {
   const [input, setInput] = useState('')
   const [atts, setAtts] = useState<Attachment[]>([])
   const [attError, setAttError] = useState('')
@@ -245,6 +273,7 @@ export default function Chat({ settings, project, onEditProject, onSettingsChang
   }
 
   const tasks = useMemo(() => taskInfos(messages), [messages])
+  const runElapsed = useElapsed(running)
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: 'end' })
@@ -350,12 +379,20 @@ export default function Chat({ settings, project, onEditProject, onSettingsChang
               const thought = m.thinking?.some((t) => t.text) ? m.thinking.map((t) => t.text).join('\n\n') : ''
               body = (thought || m.content || footer) && (
                 <div className="group">
-                  {thought && <ThinkingCard text={thought} />}
+                  {thought && <ThinkingCard text={thought} ms={m.thinkingMs} />}
                   {m.content && <Markdown text={m.content} />}
                   {footer}
                 </div>
               )
-            } else body = footer && <div className="group">{footer}</div>
+            } else if (m.name === 'ask_user' && m.content.startsWith('用户的回答'))
+              body = (
+                <div className="flex justify-end">
+                  <div className="rounded-xl border border-line px-3.5 py-2 text-[13px] text-sub whitespace-pre-wrap max-w-[85%]">
+                    {m.content.split('\n').slice(1).join('\n')}
+                  </div>
+                </div>
+              )
+            else body = footer && <div className="group">{footer}</div>
             if (!body && !divider) return null
             return (
               <div key={i} className={divider ? 'space-y-6' : undefined}>
@@ -366,10 +403,11 @@ export default function Chat({ settings, project, onEditProject, onSettingsChang
           })}
           {thinking && <ThinkingCard text={thinking} live={!streaming} />}
           {streaming && <Markdown text={streaming} />}
-          {running && !streaming && !thinking && (
+          {running && !streaming && !thinking && !ask && (
             <div className="flex items-center gap-2 text-mute text-[13px]">
               <span className="text-accent text-lg animate-spin [animation-duration:2.5s]">✻</span>
               {status || '思考中…'}
+              <span className="tabular-nums">· 已运行 {fmtDur(runElapsed)}</span>
             </div>
           )}
           {error && <div className="rounded-xl border border-danger/40 bg-danger/10 text-danger px-4 py-2.5 whitespace-pre-wrap text-[13px]">{error}</div>}
@@ -379,6 +417,7 @@ export default function Chat({ settings, project, onEditProject, onSettingsChang
 
       <div className="max-w-3xl w-full mx-auto px-6 pb-5">
         {attError && <div className="mb-2 text-xs text-danger whitespace-pre-wrap">{attError}</div>}
+        {ask && <AskCard req={ask} />}
         <div className="rounded-2xl border border-line bg-card px-3.5 pt-3 pb-2.5 shadow-[0_4px_20px_rgba(0,0,0,0.12)] focus-within:border-scroll transition-colors">
           {atts.length > 0 && (
             <div className="flex flex-wrap gap-2 mb-2">
@@ -433,6 +472,18 @@ export default function Chat({ settings, project, onEditProject, onSettingsChang
             >
               <ChromeIcon />
             </button>
+            {bgTasks.length > 0 && (
+              <button
+                className={`h-8 shrink-0 px-2.5 rounded-lg border flex items-center gap-1.5 text-xs transition-colors ${
+                  tasksOpen ? 'border-accent/60 bg-accent/15 text-fg' : 'border-line text-sub hover:text-fg hover:bg-hover'
+                }`}
+                title="后台任务"
+                onClick={onToggleTasks}
+              >
+                {bgTasks.some((t) => t.status === 'running') && <span className="w-1.5 h-1.5 rounded-full bg-success animate-pulse" />}
+                后台任务 {bgTasks.filter((t) => t.status === 'running').length || bgTasks.length}
+              </button>
+            )}
             <select
               className="h-8 max-w-64 truncate rounded-lg bg-transparent px-2 text-xs text-mute hover:text-fg hover:bg-hover outline-none cursor-pointer transition-colors"
               value={`${settings.activeProviderId}::${settings.activeModel}`}

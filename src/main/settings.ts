@@ -22,6 +22,7 @@ const defaults: Settings = {
   systemPrompt: DEFAULT_SYSTEM_PROMPT,
   maxTokens: 32000,
   contextLimit: 100000,
+  maxSteps: 0,
   thinkingEffort: 'off',
   allowedDirs: [],
   sshHosts: [],

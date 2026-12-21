@@ -55,6 +55,8 @@ export interface Settings {
   maxTokens: number
   /** 上下文超过该 token 数时自动压缩较早的对话；0 = 不压缩 */
   contextLimit: number
+  /** 单次任务最多调用模型的轮数；0 = 不限 */
+  maxSteps: number
   /** 思考强度；模型不支持时自动关闭 */
   thinkingEffort: ThinkingEffort
   allowedDirs: string[]
@@ -108,7 +110,7 @@ export interface Attachment {
 /** ts: 消息产生时间（毫秒时间戳），旧消息可能没有 */
 export type ChatMessage =
   | { role: 'user'; content: string; attachments?: Attachment[]; ts?: number }
-  | { role: 'assistant'; content: string; thinking?: ThinkingBlock[]; toolCalls?: ToolCall[]; usage?: Usage; ts?: number }
+  | { role: 'assistant'; content: string; thinking?: ThinkingBlock[]; thinkingMs?: number; toolCalls?: ToolCall[]; usage?: Usage; ts?: number }
   | { role: 'tool'; toolCallId: string; name: string; content: string; isError?: boolean; images?: ImageBlock[]; ts?: number }
 
 /** 上下文压缩：messages[0, upto) 已被 summary 替代，不再发给 LLM（界面仍完整显示） */
@@ -131,6 +133,19 @@ export interface BrowserState {
   convId: string
   tabs: BrowserTab[]
   activeId: number | null
+}
+
+/** 后台任务（只保存在内存里，按会话隔离） */
+export interface BgTask {
+  id: string
+  convId: string
+  title: string
+  command: string
+  cwd: string
+  startedAt: number
+  endedAt?: number
+  exitCode?: number | null
+  status: 'running' | 'done' | 'failed' | 'killed'
 }
 
 export interface Rect {
@@ -189,6 +204,23 @@ export interface ConfirmRequest {
   tool: string
   args: Record<string, unknown>
 }
+
+/** ask_user 工具：模型向用户提的选择题 */
+export interface AskQuestion {
+  question: string
+  /** 短标签，如"方案" */
+  header?: string
+  options: { label: string; description?: string }[]
+  multiSelect?: boolean
+}
+
+export interface AskRequest {
+  requestId: string
+  questions: AskQuestion[]
+}
+
+/** 每题选中的选项（含"其他"里填写的内容）；null 表示用户跳过 */
+export type AskAnswer = string[][] | null
 
 export interface ToolInfo {
   name: string

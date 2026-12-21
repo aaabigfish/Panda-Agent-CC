@@ -1,5 +1,6 @@
 import type { PermissionMode, Settings, ToolInfo } from '@shared/types'
 import { mcpTools } from '../mcp'
+import { askTools } from './ask'
 import { browserTools } from './browser'
 import { computerTools } from './computer'
 import { fsTools } from './fs'
@@ -7,7 +8,7 @@ import { shellTools } from './shell'
 import { sshTools } from './ssh'
 import type { ToolDef } from './types'
 
-const builtinTools: ToolDef[] = [...fsTools, ...shellTools, ...sshTools, ...browserTools, ...computerTools]
+const builtinTools: ToolDef[] = [...askTools, ...fsTools, ...shellTools, ...sshTools, ...browserTools, ...computerTools]
 
 const groupOf = (name: string) => (name.startsWith('mcp__') ? `MCP: ${name.split('__')[1]}` : '内置')
 

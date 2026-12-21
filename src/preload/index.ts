@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { AgentEvent, Attachment, BrowserState, ConfirmRequest, Project, ProviderConfig, Rect, Settings } from '@shared/types'
+import type { AgentEvent, AskAnswer, AskRequest, Attachment, BrowserState, ConfirmRequest, Project, ProviderConfig, Rect, Settings } from '@shared/types'
 
 const api = {
   platform: process.platform,
@@ -26,6 +26,17 @@ const api = {
     ipcRenderer.invoke('agent:send', convId, projectId, text, attachments),
   stop: (convId: string) => ipcRenderer.invoke('agent:stop', convId),
   confirm: (requestId: string, ok: boolean) => ipcRenderer.invoke('agent:confirm-response', requestId, ok),
+  answer: (requestId: string, answer: AskAnswer) => ipcRenderer.invoke('agent:ask-response', requestId, answer),
+  onAsk: (cb: (convId: string, r: AskRequest) => void) => {
+    const h = (_: IpcRendererEvent, convId: string, r: AskRequest) => cb(convId, r)
+    ipcRenderer.on('agent:ask', h)
+    return () => ipcRenderer.removeListener('agent:ask', h)
+  },
+  onAskDone: (cb: (requestId: string) => void) => {
+    const h = (_: IpcRendererEvent, requestId: string) => cb(requestId)
+    ipcRenderer.on('agent:ask-done', h)
+    return () => ipcRenderer.removeListener('agent:ask-done', h)
+  },
   pickDir: () => ipcRenderer.invoke('dialog:pickDir'),
   pickFile: () => ipcRenderer.invoke('dialog:pickFile'),
   browser: {
@@ -46,6 +57,17 @@ const api = {
       const h = (_: IpcRendererEvent, convId: string) => cb(convId)
       ipcRenderer.on('browser:show', h)
       return () => ipcRenderer.removeListener('browser:show', h)
+    }
+  },
+  tasks: {
+    list: (convId: string) => ipcRenderer.invoke('tasks:list', convId),
+    output: (id: string) => ipcRenderer.invoke('tasks:output', id),
+    kill: (id: string) => ipcRenderer.invoke('tasks:kill', id),
+    killAll: (convId: string) => ipcRenderer.invoke('tasks:killAll', convId),
+    onChanged: (cb: (convId: string) => void) => {
+      const h = (_: IpcRendererEvent, convId: string) => cb(convId)
+      ipcRenderer.on('tasks:changed', h)
+      return () => ipcRenderer.removeListener('tasks:changed', h)
     }
   },
   onEvent: (cb: (convId: string, e: AgentEvent) => void) => {
