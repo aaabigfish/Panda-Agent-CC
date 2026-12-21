@@ -145,7 +145,8 @@ panda-agent-cc/
   - `onBeforeSendHeaders` 删除 `sec-ch-ua*` 请求头，并替换 UA。
   - `did-start-navigation` 中按 URL 调用 `setUserAgent`，保证页面内 `navigator.userAgent` 与请求头一致。
   - 如果弹出“Windows 安全密钥”，那是 Passkey 流程：点取消，再选“尝试其他方式”→“输入密码”。
-- `window.open` 转为新标签页；console 日志每个标签最多保留 300 条。
+- 只能打开 `http` / `https` 地址（`normalizeUrl` 对其他协议直接报错）：`file://` 能读到工作目录之外的文件，而 `browser_open` / `browser_read` 是免确认的。
+- `window.open` 转为新标签页（同样只限 `http` / `https`）；console 日志每个标签最多保留 300 条。
 - LLM 调用 `browser_open` / `browser_screenshot` 时若面板没打开，主进程发 `browser:show(convId)` 让渲染进程打开该会话的面板。工具通过 `ToolContext.convId` 只操作本会话的标签页。
 - 工具：`browser_tabs`、`browser_open`、`browser_nav`、`browser_read`（给可交互元素编号 `[n]`，即 `data-panda-ref`）、`browser_screenshot`、`browser_click`、`browser_type`、`browser_press`、`browser_eval`、`browser_console`。click/type/press/eval 为危险工具，默认 ask。
 - 截图：`capturePage` → 缩放到宽 ≤1280 → JPEG(75) → base64，放在 tool 消息的 `images` 字段。

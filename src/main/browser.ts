@@ -106,13 +106,17 @@ function normalizeUrl(input: string): string {
   const s = input.trim()
   if (!s) return HOME
   if (/^(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(s)) return `http://${s}`
-  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) return s
+  if (/^https?:/i.test(s)) return s
+  // file:// 能读到工作目录之外的文件，data: / chrome:// 等也不是网页，一律不开
+  if (/^[a-z][a-z0-9+.-]*:/i.test(s)) throw new Error('内置浏览器只能打开 http / https 网址（带端口的地址请写全 http:// 或 https://）')
   if (/^[\w-]+(\.[\w-]+)+(:\d+)?(\/|$)/.test(s)) return `https://${s}`
   return `https://www.bing.com/search?q=${encodeURIComponent(s)}`
 }
 
 export function createTab(convId: string, url?: string): number {
   if (!win) throw new Error('主窗口未就绪')
+  // 地址不合法时在创建标签页之前就报错
+  const target = normalizeUrl(url ?? HOME)
   const view = new WebContentsView({
     webPreferences: { session: getSession(), sandbox: true, contextIsolation: true, backgroundThrottling: false }
   })
@@ -126,7 +130,7 @@ export function createTab(convId: string, url?: string): number {
 
   const c = view.webContents
   c.setWindowOpenHandler(({ url }) => {
-    createTab(convId, url)
+    if (/^https?:/i.test(url)) createTab(convId, url)
     return { action: 'deny' }
   })
   // 页面内 navigator.userAgent 也要与请求头一致
@@ -146,7 +150,7 @@ export function createTab(convId: string, url?: string): number {
 
   activeByConv.set(convId, id)
   layout()
-  c.loadURL(normalizeUrl(url ?? HOME)).catch(() => {})
+  c.loadURL(target).catch(() => {})
   emitState(convId)
   return id
 }
