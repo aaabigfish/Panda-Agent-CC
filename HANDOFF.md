@@ -94,6 +94,7 @@ panda-agent-cc/
   - `assistant`（可带 `toolCalls`）
   - `tool`（含 `toolCallId`、`name`、`content`、`isError?`）
 - `AgentEvent`：`text` / `message` / `done` / `error`
+  - 另有 `status`：聊天区底部那一行临时提示（重试、压缩、正在执行哪个工具及参数），不写入会话记录
 - `ConfirmRequest { requestId, tool, args }`
 - `ToolInfo { name, description, dangerous, group }`（group：`内置` 或 `MCP: 服务器名`）
 - `Settings.mcpConfig`：MCP 配置 JSON 文本（整体加密存储）
