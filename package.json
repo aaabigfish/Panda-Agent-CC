@@ -5,6 +5,7 @@
   "description": "Personal AI agent desktop app",
   "main": "./out/main/index.js",
   "author": "me",
+  "homepage": "https://github.com/aaabigfish/Panda-Agent-CC",
   "private": true,
   "scripts": {
     "dev": "electron-vite dev",
@@ -12,7 +13,11 @@
     "preview": "electron-vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "dist": "electron-vite build && electron-builder --win --publish never",
-    "release": "electron-vite build && electron-builder --win --publish always"
+    "release": "electron-vite build && electron-builder --win --publish always",
+    "dist:mac": "electron-vite build && electron-builder --mac --publish never",
+    "dist:linux": "electron-vite build && electron-builder --linux --x64 --publish never",
+    "release:mac": "electron-vite build && electron-builder --mac --publish always",
+    "release:linux": "electron-vite build && electron-builder --linux --x64 --publish always"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^0.39.0",

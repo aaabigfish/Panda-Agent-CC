@@ -2,11 +2,12 @@ import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { spawn } from 'child_process'
 import { join } from 'path'
 import type { Attachment, ConversationPatch, Project, ProviderConfig, Rect, Settings } from '@shared/types'
-import { resolveConfirm, runAgent, stopAgent } from './agent'
+import { discardAgent, resolveConfirm, runAgent, stopAgent } from './agent'
 import * as browser from './browser'
 import { stopDriver } from './computer'
 import { listModels } from './llm'
 import { closeMcp, mcpStatus, reloadMcp } from './mcp'
+import { fixPath, isMac, isWin } from './platform'
 import { getSettings, saveSettings } from './settings'
 import { deleteConversation, deleteProject, getConversation, listConversations, listProjects, saveProject, searchConversations, updateConversation } from './store'
 import { toolInfos } from './tools'
@@ -15,23 +16,34 @@ import { checkForUpdates } from './updater'
 
 let win: BrowserWindow | null = null
 
-/** 在目录中打开 Windows Terminal；未安装时退回到 PowerShell 窗口 */
+/** 在目录中打开系统终端：依次尝试候选程序，成功返回空串，全部失败返回错误信息 */
 function openTerminal(dir: string): Promise<string> {
+  const candidates: [string, string[]][] = isWin
+    ? [
+        ['wt.exe', ['-d', dir]],
+        ['cmd.exe', ['/c', 'start', 'powershell.exe']]
+      ]
+    : isMac
+      ? [['open', ['-a', 'Terminal', dir]]]
+      : ['x-terminal-emulator', 'gnome-terminal', 'konsole', 'xfce4-terminal', 'xterm'].map((c) => [c, []])
   return new Promise((resolve) => {
-    const wt = spawn('wt.exe', ['-d', dir], { detached: true, stdio: 'ignore' })
-    wt.on('spawn', () => {
-      wt.unref()
-      resolve('')
-    })
-    wt.on('error', () => {
-      const ps = spawn('cmd.exe', ['/c', 'start', 'powershell.exe'], { cwd: dir, detached: true, stdio: 'ignore' })
-      ps.on('spawn', () => {
-        ps.unref()
+    const tryNext = (i: number, lastError: string) => {
+      if (i >= candidates.length) return resolve(lastError)
+      const [cmd, args] = candidates[i]
+      const p = spawn(cmd, args, { cwd: dir, detached: true, stdio: 'ignore' })
+      p.on('spawn', () => {
+        p.unref()
         resolve('')
       })
-      ps.on('error', (err) => resolve(err.message))
-    })
+      p.on('error', (err) => tryNext(i + 1, err.message))
+    }
+    tryNext(0, '')
   })
+}
+
+/** 只把网页和邮件链接交给系统打开，其他协议（file:、自定义协议等）忽略 */
+function openExternal(url: string) {
+  if (/^(https?|mailto):/i.test(url)) void shell.openExternal(url)
 }
 
 function createWindow() {
@@ -43,9 +55,11 @@ function createWindow() {
     title: 'Panda Agent CC',
     backgroundColor: '#262624',
     autoHideMenuBar: true,
-    // 隐藏系统标题栏，最小化/最大化/关闭按钮叠加在页面右上角
+    // 隐藏系统标题栏：Windows / Linux 的窗口按钮叠加在页面右上角，macOS 的红绿灯在左上角
     titleBarStyle: 'hidden',
     titleBarOverlay: { color: '#00000000', symbolColor: '#c2c0b6', height: 40 },
+    // 红绿灯在 40px 高的菜单栏里垂直居中
+    trafficLightPosition: { x: 14, y: 13 },
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false,
@@ -53,12 +67,16 @@ function createWindow() {
     }
   })
   win.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url)
+    openExternal(url)
     return { action: 'deny' }
   })
-  // 拖拽文件到非聊天区域时，阻止窗口跳转到 file://
+  // 主窗口只显示应用自身的页面：回复里的链接交给系统浏览器，拖进来的文件也不跳转。
+  // 否则外部网页会加载进主窗口，并拿到 preload 暴露的 window.api（能读到解密后的密钥）
   win.webContents.on('will-navigate', (e, url) => {
-    if (url.startsWith('file:')) e.preventDefault()
+    const dev = process.env.ELECTRON_RENDERER_URL
+    if (dev && url.startsWith(dev)) return
+    e.preventDefault()
+    openExternal(url)
   })
   if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else win.loadFile(join(__dirname, '../renderer/index.html'))
@@ -85,7 +103,8 @@ function registerIpc() {
   ipcMain.handle('win:theme', (_e, theme: string) => {
     const light = theme === 'light'
     win?.setBackgroundColor(light ? '#faf9f5' : '#262624')
-    win?.setTitleBarOverlay({ color: '#00000000', symbolColor: light ? '#3d3d3a' : '#c2c0b6', height: 40 })
+    // macOS 的红绿灯由系统绘制，没有这个接口
+    if (!isMac) win?.setTitleBarOverlay({ color: '#00000000', symbolColor: light ? '#3d3d3a' : '#c2c0b6', height: 40 })
   })
   ipcMain.handle('tools:list', () => toolInfos())
   ipcMain.handle('mcp:status', () => mcpStatus())
@@ -96,7 +115,7 @@ function registerIpc() {
   ipcMain.handle('conv:get', (_e, id: string) => getConversation(id))
   ipcMain.handle('conv:update', (_e, id: string, patch: ConversationPatch) => updateConversation(id, patch))
   ipcMain.handle('conv:delete', (_e, id: string) => {
-    stopAgent(id)
+    discardAgent(id)
     browser.closeConv(id)
     return deleteConversation(id)
   })
@@ -106,6 +125,8 @@ function registerIpc() {
   ipcMain.handle('project:list', () => listProjects())
   ipcMain.handle('project:save', (_e, p: Project) => saveProject(p))
   ipcMain.handle('project:delete', async (_e, id: string) => {
+    // 先停掉项目下正在运行的会话，否则它们会把刚删掉的会话文件写回来
+    for (const c of await listConversations()) if (c.projectId === id) discardAgent(c.id)
     const ids = await deleteProject(id)
     ids.forEach(browser.closeConv)
   })
@@ -142,12 +163,17 @@ app.whenReady().then(() => {
   app.setAppUserModelId('com.panda.agentcc')
   registerIpc()
   createWindow()
-  getSettings().then((s) => reloadMcp(s.mcpConfig))
+  // MCP 的 stdio 服务器（npx 等）依赖 PATH，先修正再连接
+  fixPath()
+    .then(getSettings)
+    .then((s) => reloadMcp(s.mcpConfig))
 })
 
-app.on('window-all-closed', () => {
+app.on('window-all-closed', () => app.quit())
+
+// 清理放在 will-quit：macOS 上 Cmd+Q 退出时不会触发 window-all-closed
+app.on('will-quit', () => {
   closeAllSsh()
   stopDriver()
   void closeMcp()
-  app.quit()
 })

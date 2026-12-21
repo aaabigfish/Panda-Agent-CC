@@ -15,6 +15,8 @@ export interface BrowserApi {
 }
 
 export interface Api {
+  /** 运行平台：win32 / darwin / linux */
+  platform: string
   getSettings(): Promise<Settings>
   saveSettings(s: Settings): Promise<void>
   appInfo(): Promise<AppInfo>
@@ -33,9 +35,9 @@ export interface Api {
   getConversation(id: string): Promise<Conversation | null>
   deleteConversation(id: string): Promise<void>
   updateConversation(id: string, patch: ConversationPatch): Promise<void>
-  /** 用系统资源管理器打开目录，失败返回错误信息，成功返回空串 */
+  /** 用系统文件管理器打开目录，失败返回错误信息，成功返回空串 */
   openPath(path: string): Promise<string>
-  /** 在目录中打开 Windows Terminal，失败返回错误信息 */
+  /** 在目录中打开系统终端，失败返回错误信息 */
   openTerminal(dir: string): Promise<string>
   listProjects(): Promise<Project[]>
   saveProject(p: Project): Promise<void>

@@ -148,7 +148,10 @@ function splitAttachments(m: Extract<ChatMessage, { role: 'user' }>) {
 
 function toAnthropic(messages: ChatMessage[], withThinking: boolean): Anthropic.MessageParam[] {
   const out: Anthropic.MessageParam[] = []
-  for (const m of messages) {
+  // 仅保留最后一条用户消息之后（本轮工具循环内）的思考块；更早的由 API 自动忽略，回传它们只会触发签名不匹配
+  let lastUser = -1
+  messages.forEach((m, i) => m.role === 'user' && (lastUser = i))
+  for (const [i, m] of messages.entries()) {
     if (m.role === 'user') {
       const { text, binaries } = splitAttachments(m)
       if (!binaries.length) {
@@ -164,10 +167,13 @@ function toAnthropic(messages: ChatMessage[], withThinking: boolean): Anthropic.
       out.push({ role: 'user', content: blocks })
     } else if (m.role === 'assistant') {
       const blocks: Anthropic.ContentBlockParam[] = []
-      if (withThinking)
-        for (const t of m.thinking ?? []) {
+      const thinking = m.thinking ?? []
+      // 块必须完整且带签名，缺任何一块（如流式中断）都整体丢弃，否则会报 "preceding thinking block is missing"
+      const complete = thinking.every((t) => t.redacted || t.signature)
+      if (withThinking && i > lastUser && complete)
+        for (const t of thinking) {
           if (t.redacted) blocks.push({ type: 'redacted_thinking', data: t.redacted })
-          else if (t.signature) blocks.push({ type: 'thinking', thinking: t.text, signature: t.signature })
+          else blocks.push({ type: 'thinking', thinking: t.text, signature: t.signature! })
         }
       if (m.content) blocks.push({ type: 'text', text: m.content })
       for (const tc of m.toolCalls ?? []) blocks.push({ type: 'tool_use', id: tc.id, name: tc.name, input: tc.args })

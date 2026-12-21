@@ -40,7 +40,7 @@ const SNAPSHOT_JS = (selector: string | undefined, maxChars: number) => `(() => 
     const tag = el.tagName.toLowerCase()
     const type = el.getAttribute('type')
     const label = (el.getAttribute('aria-label') || el.innerText || el.value || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') || '').trim().replace(/\\s+/g, ' ').slice(0, 80)
-    const href = tag === 'a' ? ' -> ' + el.getAttribute('href').slice(0, 120) : ''
+    const href = tag === 'a' && el.getAttribute('href') ? ' -> ' + el.getAttribute('href').slice(0, 120) : ''
     const val = (tag === 'input' || tag === 'textarea') && el.value ? ' value="' + String(el.value).slice(0, 60) + '"' : ''
     const ph = el.getAttribute('placeholder') ? ' placeholder="' + el.getAttribute('placeholder') + '"' : ''
     items.push('[' + n + '] <' + tag + (type ? ' type=' + type : '') + '> ' + label + val + ph + href)

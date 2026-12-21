@@ -10,6 +10,12 @@ import ProjectDialog from './ProjectDialog'
 import SearchDialog from './SearchDialog'
 import SettingsDialog, { applyTheme } from './SettingsDialog'
 
+// 随系统变化的界面文案
+const { platform } = window.api
+const FILE_MANAGER = platform === 'win32' ? '文件资源管理器' : platform === 'darwin' ? '访达' : '文件管理器'
+const TERMINAL = platform === 'win32' ? 'Windows Terminal' : '终端'
+const SEARCH_SHORTCUT = platform === 'darwin' ? '⌘ K' : 'Ctrl K'
+
 export default function App() {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [convs, setConvs] = useState<ConversationMeta[]>([])
@@ -397,8 +403,8 @@ export default function App() {
       {
         label: '打开方式',
         submenu: [
-          { label: '文件资源管理器', onClick: () => openConvDir(c, 'explorer') },
-          { label: 'Windows Terminal', onClick: () => openConvDir(c, 'terminal') }
+          { label: FILE_MANAGER, onClick: () => openConvDir(c, 'explorer') },
+          { label: TERMINAL, onClick: () => openConvDir(c, 'terminal') }
         ]
       },
       { label: c.pinned ? '取消置顶' : '置顶', shortcut: 'p', onClick: () => patchConv(c, { pinned: !c.pinned }) },
@@ -465,7 +471,7 @@ export default function App() {
               <SearchIcon size={15} />
             </span>
             <span className="flex-1 text-left">搜索</span>
-            <span className="text-[11px] text-mute">Ctrl K</span>
+            <span className="text-[11px] text-mute">{SEARCH_SHORTCUT}</span>
           </button>
         </div>
         <div className="px-4 mt-4 mb-1 text-[11px] text-mute">项目</div>

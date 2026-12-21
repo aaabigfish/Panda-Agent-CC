@@ -5,3 +5,4 @@ dist
 *.log
 .screenshots
 .env
+.DS_Store

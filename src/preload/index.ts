@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { AgentEvent, Attachment, BrowserState, ConfirmRequest, Project, ProviderConfig, Rect, Settings } from '@shared/types'
 
 const api = {
+  platform: process.platform,
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (s: Settings) => ipcRenderer.invoke('settings:save', s),
   appInfo: () => ipcRenderer.invoke('app:info'),

@@ -5,18 +5,32 @@ import { getState as getBrowserState } from './browser'
 import { geometry } from './computer'
 import { callLLM, isContextOverflow, type LLMRequest } from './llm'
 import { mcpStatus } from './mcp'
+import { OS_NAME, SHELL_NAME } from './platform'
 import { getSettings } from './settings'
-import { getConversation, getProject, saveConversation } from './store'
+import { deleteConversation, getConversation, getProject, saveConversation } from './store'
 import { findTool, getTools, permissionOf } from './tools'
 
 const MAX_STEPS = 50
-const runs = new Map<string, AbortController>()
+interface Run {
+  ac: AbortController
+  /** 会话已被删除：这次运行不能再把会话文件写回去 */
+  deleted: boolean
+}
+const runs = new Map<string, Run>()
 const pendingConfirms = new Map<string, (ok: boolean) => void>()
 
 export const isRunning = (convId: string) => runs.has(convId)
 
 export function stopAgent(convId: string) {
-  runs.get(convId)?.abort()
+  runs.get(convId)?.ac.abort()
+}
+
+/** 删除会话前调用：停止它的运行，并保证之后不会再写盘 */
+export function discardAgent(convId: string) {
+  const run = runs.get(convId)
+  if (!run) return
+  run.deleted = true
+  run.ac.abort()
 }
 
 export function resolveConfirm(requestId: string, ok: boolean) {
@@ -170,7 +184,7 @@ function systemPrompt(convId: string, base: string, language: Language, allowedD
   return `${base}
 
 # 环境
-- 操作系统: Windows（本地命令使用 PowerShell）
+- 操作系统: ${OS_NAME}（本地命令使用 ${SHELL_NAME}）
 - 当前时间: ${new Date().toLocaleString('zh-CN')}
 ${project}- 允许访问的本地目录: ${allowedDirs.join(', ') || '(无)'}
 - 可用 SSH 主机: ${hosts.join(', ') || '(无)'}
@@ -205,8 +219,9 @@ export async function runAgent(
   attachments?: Attachment[]
 ) {
   if (runs.has(convId)) throw new Error('该会话正在运行中')
-  const ac = new AbortController()
-  runs.set(convId, ac)
+  const run: Run = { ac: new AbortController(), deleted: false }
+  const ac = run.ac
+  runs.set(convId, run)
   const emit = (e: AgentEvent) => !win.isDestroyed() && win.webContents.send('agent:event', convId, e)
 
   const now = Date.now()
@@ -222,11 +237,8 @@ export async function runAgent(
   const project = conv.projectId ? await getProject(conv.projectId) : undefined
   // 项目会话只能访问项目目录；旧会话（无项目）沿用全局工作目录
   const settings = project ? { ...globalSettings, allowedDirs: project.dirs } : globalSettings
-  const push = async (m: ChatMessage) => {
-    m.ts = Date.now()
-    conv.messages.push(m)
-    conv.updatedAt = Date.now()
-    emit({ type: 'message', message: m })
+  const save = async () => {
+    if (run.deleted) return
     // 运行期间用户可能重命名/置顶/归档，以磁盘上的为准，避免被覆盖
     const disk = await getConversation(convId)
     if (disk) {
@@ -235,6 +247,15 @@ export async function runAgent(
       conv.archived = disk.archived
     }
     await saveConversation(conv)
+    // 删除可能正好发生在这次写盘的途中，这时文件会被写回来，补删一次
+    if (run.deleted) await deleteConversation(convId)
+  }
+  const push = async (m: ChatMessage) => {
+    m.ts = Date.now()
+    conv.messages.push(m)
+    conv.updatedAt = Date.now()
+    emit({ type: 'message', message: m })
+    await save()
   }
 
   let partial = ''
@@ -259,7 +280,7 @@ export async function runAgent(
       emit({ type: 'status', text: '上下文较长，正在压缩较早的对话…' })
       const ok = await compactConversation(conv, base, settings.contextLimit || 100000)
       if (ok) {
-        await saveConversation(conv)
+        await save()
         emit({ type: 'compacted', compact: conv.compact! })
       }
       return ok

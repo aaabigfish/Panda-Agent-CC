@@ -36,8 +36,16 @@ const file = () => join(app.getPath('userData'), 'settings.json')
 
 const enc = (s?: string) =>
   s && safeStorage.isEncryptionAvailable() ? 'enc:' + safeStorage.encryptString(s).toString('base64') : s
-const dec = (s?: string) =>
-  s?.startsWith('enc:') ? safeStorage.decryptString(Buffer.from(s.slice(4), 'base64')) : s
+const dec = (s?: string) => {
+  if (!s?.startsWith('enc:')) return s
+  try {
+    return safeStorage.decryptString(Buffer.from(s.slice(4), 'base64'))
+  } catch {
+    // 解不开（如 macOS 钥匙串拒绝访问、设置文件来自另一台电脑）只丢这一个字段，
+    // 否则整份设置会回到默认值，下次保存时把工作目录、主机列表等一并覆盖掉
+    return ''
+  }
+}
 
 let cache: Settings | null = null
 
