@@ -18,6 +18,7 @@ interface Props {
   settings: Settings
   project?: Project
   onEditProject: () => void
+  onOpenMemory: () => void
   onSettingsChange: (s: Settings) => void
   messages: ChatMessage[]
   streaming: string
@@ -53,7 +54,7 @@ function ChromeIcon() {
   )
 }
 
-function Markdown({ text }: { text: string }) {
+export function Markdown({ text }: { text: string }) {
   return (
     <div className="markdown">
       <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeHighlight]}>
@@ -250,7 +251,7 @@ function ThinkingCard({ text, live, ms }: { text: string; live?: boolean; ms?: n
   )
 }
 
-export default function Chat({ settings, project, onEditProject, onSettingsChange, messages, streaming, thinking, status, compactUpto, running, error, onSend, onStop, browserOpen, onToggleBrowser, tasksOpen, tasks: bgTasks, onToggleTasks, ask }: Props) {
+export default function Chat({ settings, project, onEditProject, onOpenMemory, onSettingsChange, messages, streaming, thinking, status, compactUpto, running, error, onSend, onStop, browserOpen, onToggleBrowser, tasksOpen, tasks: bgTasks, onToggleTasks, ask }: Props) {
   const [input, setInput] = useState('')
   const [atts, setAtts] = useState<Attachment[]>([])
   const [attError, setAttError] = useState('')
@@ -322,6 +323,13 @@ export default function Chat({ settings, project, onEditProject, onSettingsChang
             <button className="text-mute hover:text-fg text-xs shrink-0 rounded-md px-2 py-1 hover:bg-card transition-colors" onClick={onEditProject}>
               编辑项目
             </button>
+            <button
+              className="-ml-2 text-mute hover:text-fg text-xs shrink-0 rounded-md px-2 py-1 hover:bg-card transition-colors"
+              title="查看和管理本项目的记忆"
+              onClick={onOpenMemory}
+            >
+              记忆
+            </button>
           </>
         ) : (
           <span className="text-mute text-xs truncate">
@@ -390,6 +398,15 @@ export default function Chat({ settings, project, onEditProject, onSettingsChang
                   <div className="rounded-xl border border-line px-3.5 py-2 text-[13px] text-sub whitespace-pre-wrap max-w-[85%]">
                     {m.content.split('\n').slice(1).join('\n')}
                   </div>
+                </div>
+              )
+            else if ((m.name === 'memory_save' || m.name === 'memory_delete') && !m.isError)
+              body = (
+                <div className="group">
+                  <button className="block max-w-full truncate text-xs text-mute hover:text-fg transition-colors" title="查看项目记忆" onClick={onOpenMemory}>
+                    {m.content}
+                  </button>
+                  {footer}
                 </div>
               )
             else body = footer && <div className="group">{footer}</div>

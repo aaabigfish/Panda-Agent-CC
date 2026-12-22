@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
-import type { AgentEvent, AskAnswer, AskRequest, Attachment, BrowserState, ConfirmRequest, Project, ProviderConfig, Rect, Settings } from '@shared/types'
+import type { AgentEvent, AskAnswer, AskRequest, Attachment, BrowserState, ConfirmRequest, MemoryInput, Project, ProviderConfig, Rect, Settings } from '@shared/types'
 
 const api = {
   platform: process.platform,
@@ -68,6 +68,16 @@ const api = {
       const h = (_: IpcRendererEvent, convId: string) => cb(convId)
       ipcRenderer.on('tasks:changed', h)
       return () => ipcRenderer.removeListener('tasks:changed', h)
+    }
+  },
+  memory: {
+    list: (projectId: string) => ipcRenderer.invoke('memory:list', projectId),
+    save: (projectId: string, m: MemoryInput) => ipcRenderer.invoke('memory:save', projectId, m),
+    remove: (projectId: string, name: string) => ipcRenderer.invoke('memory:delete', projectId, name),
+    onChanged: (cb: (projectId: string) => void) => {
+      const h = (_: IpcRendererEvent, projectId: string) => cb(projectId)
+      ipcRenderer.on('memory:changed', h)
+      return () => ipcRenderer.removeListener('memory:changed', h)
     }
   },
   onEvent: (cb: (convId: string, e: AgentEvent) => void) => {

@@ -204,6 +204,16 @@ panda-agent-cc/
 - 实现方式：`runAgent(win, convId, projectId, ...)` 中把 settings 覆盖为 `{...globalSettings, allowedDirs: project.dirs}`，所以 fs/shell 工具代码无需改动；系统提示词会写明项目名和主目录。
 - 会话的 projectId 只在首次创建时写入；前端 `activeProjectId` 随打开的会话切换，启动时默认选中第一个项目。
 
+### 项目记忆（src/main/memory.ts + tools/memory.ts + MemoryDialog.tsx）
+
+- 参考 Claude Code：每个项目一个目录，一条记忆一个 Markdown 文件，头部有 `name` / `description` / `type`（user / feedback / project / reference）。同项目所有会话共享，未归类会话没有记忆。
+- 索引不单独存文件，由各文件的 `description` 实时生成，避免多个会话并行写入时互相覆盖。
+- 每次发消息时 `memoryPrompt()` 把记录规则和索引（最多 200 条，按更新时间）放进系统提示词；正文由模型用 `memory_read` 按需读取。其他会话新存的记忆从下一次发消息起可见。
+- 工具 `memory_save` / `memory_read` / `memory_delete` 默认免确认，因为只能读写记忆目录。同名记忆需要 `overwrite: true` 才会覆盖，否则把原文返回给模型合并。
+- `Settings.autoMemory`（默认开，全局）：关闭后不注入索引，也不提供 memory_* 工具，已有记忆保留。
+- 界面：项目会话顶部的“记忆”按钮打开管理弹窗（查看 / 编辑 / 删除 / 开关）；对话里会显示一行“已保存记忆：…”。
+- 单条删除和随项目删除都是移入系统回收站。
+
 ### IPC 列表（src/main/index.ts）
 
 - 设置：`settings:get`、`settings:save`
@@ -211,6 +221,7 @@ panda-agent-cc/
 - MCP：`mcp:status`、`mcp:reload`
 - 会话：`conv:list`、`conv:get`、`conv:delete`
 - 项目：`project:list`、`project:save`、`project:delete`
+- 记忆：`memory:list(projectId)`、`memory:save(projectId, memory)`、`memory:delete(projectId, name)`；主进程推送 `memory:changed(projectId)`
 - Agent：`agent:send(convId, projectId, text, attachments)`、`agent:stop`、`agent:confirm-response`
 - 对话框：`dialog:pickDir`、`dialog:pickFile`
 - 浏览器：`browser:state(convId)`、`browser:bounds`、`browser:setConv(convId)`、`browser:new(convId, url?)`、`browser:close`、`browser:activate`、`browser:navigate`、`browser:nav`；主进程推送 `browser:state`（带 convId）、`browser:show(convId)`
@@ -221,6 +232,7 @@ panda-agent-cc/
 - 设置：`%APPDATA%/Panda Agent CC/settings.json`（Electron 的 userData 目录，名字取自 productName）
 - 会话：`userData/conversations/{id}.json`
 - 项目：`userData/projects.json`
+- 项目记忆：`userData/memory/{projectId}/{name}.md`
 
 ### 默认设置
 

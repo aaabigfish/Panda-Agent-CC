@@ -5,6 +5,8 @@ export interface ToolContext {
   signal: AbortSignal
   /** 当前会话 ID（浏览器标签页按会话隔离） */
   convId: string
+  /** 会话所属项目；未归类会话为空 */
+  projectId?: string
 }
 
 /** 需要返回图片（如截图）的工具使用该结构 */

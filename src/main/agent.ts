@@ -5,10 +5,11 @@ import { getState as getBrowserState } from './browser'
 import { geometry } from './computer'
 import { callLLM, isContextOverflow, type LLMRequest } from './llm'
 import { mcpStatus } from './mcp'
+import { memoryPrompt } from './memory'
 import { OS_NAME, SHELL_NAME } from './platform'
 import { getSettings } from './settings'
 import { deleteConversation, getConversation, getProject, saveConversation } from './store'
-import { findTool, getTools, permissionOf } from './tools'
+import { findTool, getTools, isMemoryTool, permissionOf } from './tools'
 import { truncate } from './tools/types'
 
 interface Run {
@@ -186,7 +187,7 @@ function browserContext(convId: string): string {
   return s.tabs.map((t) => `${t.id === s.activeId ? '[当前] ' : ''}#${t.id} ${t.title} — ${t.url}`).join('\n  ')
 }
 
-function systemPrompt(convId: string, base: string, language: Language, allowedDirs: string[], hosts: string[], projectName?: string) {
+function systemPrompt(convId: string, base: string, language: Language, allowedDirs: string[], hosts: string[], projectName?: string, memory?: string) {
   const project = projectName
     ? `- 当前项目: ${projectName}，项目主目录: ${allowedDirs[0] ?? '(未设置)'}（用户提到的相对路径、"项目里的文件"默认指这里；执行命令时 cwd 默认用它）\n`
     : ''
@@ -204,7 +205,7 @@ ${project}- 允许访问的本地目录: ${allowedDirs.join(', ') || '(无)'}
 
 # 交互
 - 需要用户在几个方案里选择、确认偏好或澄清需求时，调用 ask_user 工具给出可点击的选项（支持多选），不要在正文里列出 A/B/C 让用户手动输入。
-
+${memory ? `\n${memory}\n` : ''}
 ${LANGUAGE_RULE[language]}`
 }
 
@@ -275,8 +276,11 @@ export async function runAgent(
     await push({ role: 'user', content: userText, attachments: attachments?.length ? attachments : undefined })
     const provider = settings.providers.find((p) => p.id === settings.activeProviderId)
     if (!provider) throw new Error('未选择 LLM Provider，请在设置中配置')
-    const system = systemPrompt(convId, settings.systemPrompt, settings.language ?? 'zh', settings.allowedDirs, settings.sshHosts.map((h) => h.name), project?.name)
-    const activeTools = getTools().filter((t) => permissionOf(t.name, settings) !== 'deny')
+    // 只有项目会话有记忆；关闭自动记忆后既不注入索引，也不提供 memory_* 工具
+    const useMemory = !!project && settings.autoMemory
+    const memory = useMemory ? await memoryPrompt(project.id) : undefined
+    const system = systemPrompt(convId, settings.systemPrompt, settings.language ?? 'zh', settings.allowedDirs, settings.sshHosts.map((h) => h.name), project?.name, memory)
+    const activeTools = getTools().filter((t) => permissionOf(t.name, settings) !== 'deny' && (useMemory || !isMemoryTool(t.name)))
     const base = {
       provider,
       model: settings.activeModel,
@@ -370,7 +374,7 @@ export async function runAgent(
           // 命令类工具只显示命令本身；其他参数显示 JSON，路径里转义的双反斜杠还原成单个
           const detail = typeof shown.command === 'string' ? shown.command : JSON.stringify(shown).replaceAll('\\\\', '\\')
           emit({ type: 'status', text: `正在执行 ${tc.name} ${detail.slice(0, 120)}` })
-          const out = await tool.run(tc.args, { settings, signal: ac.signal, convId })
+          const out = await tool.run(tc.args, { settings, signal: ac.signal, convId, projectId: useMemory ? project.id : undefined })
           if (typeof out === 'string') content = out
           else ({ content, images } = out)
         } catch (e) {

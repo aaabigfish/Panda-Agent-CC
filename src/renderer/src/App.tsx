@@ -4,6 +4,7 @@ import Chat from './Chat'
 import ConfirmDialog, { type ConfirmAnswer } from './ConfirmDialog'
 import ContextMenu, { type MenuEntry } from './ContextMenu'
 import { PlusIcon, SearchIcon } from './icons'
+import MemoryDialog from './MemoryDialog'
 import MenuBar, { AboutDialog } from './MenuBar'
 import ProjectDialog from './ProjectDialog'
 import SearchDialog from './SearchDialog'
@@ -39,6 +40,7 @@ export default function App() {
   const [activeProjectId, setActiveProjectId] = useState<string | null>(null)
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
   const [projectDialog, setProjectDialog] = useState<{ project?: Project } | null>(null)
+  const [showMemory, setShowMemory] = useState(false)
   const [menu, setMenu] = useState<{ x: number; y: number; conv: ConversationMeta } | null>(null)
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [showArchived, setShowArchived] = useState(false)
@@ -184,7 +186,7 @@ export default function App() {
   }
 
   const removeProject = async (p: Project) => {
-    if (!confirm(`删除项目「${p.name}」及其下所有会话？（不会删除磁盘上的文件）`)) return
+    if (!confirm(`删除项目「${p.name}」及其下所有会话和记忆？（不会删除项目目录里的文件）`)) return
     await window.api.deleteProject(p.id)
     if (activeProjectId === p.id) openConv(null, null)
     refreshProjects()
@@ -533,6 +535,7 @@ export default function App() {
         settings={settings}
         project={activeProject}
         onEditProject={() => activeProject && setProjectDialog({ project: activeProject })}
+        onOpenMemory={() => setShowMemory(true)}
         onSettingsChange={saveSettings}
         messages={messages}
         streaming={streaming}
@@ -557,7 +560,7 @@ export default function App() {
           tab={panelTab}
           onTab={setPanelTab}
           tasks={tasks}
-          hidden={!!confirms[0] || showSettings || !!projectDialog || showSearch || showAbout || menuOpen}
+          hidden={!!confirms[0] || showSettings || !!projectDialog || showMemory || showSearch || showAbout || menuOpen}
           onClose={toggleBrowser}
         />
       )}
@@ -578,6 +581,14 @@ export default function App() {
       {confirms[0] && <ConfirmDialog req={confirms[0].req} onAnswer={answerConfirm} />}
       {projectDialog && (
         <ProjectDialog project={projectDialog.project} onSave={saveProject} onClose={() => setProjectDialog(null)} />
+      )}
+      {showMemory && activeProject && (
+        <MemoryDialog
+          project={activeProject}
+          enabled={settings.autoMemory}
+          onToggle={(autoMemory) => saveSettings({ ...settings, autoMemory })}
+          onClose={() => setShowMemory(false)}
+        />
       )}
       {showSettings && <SettingsDialog settings={settings} onSave={saveSettings} onClose={() => setShowSettings(false)} />}
       {showAbout && <AboutDialog onClose={() => setShowAbout(false)} />}

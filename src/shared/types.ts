@@ -64,6 +64,8 @@ export interface Settings {
   toolPermissions: Record<string, PermissionMode>
   /** 为 true 时"询问"类工具也直接执行（"禁止"仍生效） */
   autoApprove: boolean
+  /** 项目会话自动读取和保存项目记忆 */
+  autoMemory: boolean
   /** 模型回复使用的语言，自动注入系统提示词 */
   language: Language
   theme: Theme
@@ -161,6 +163,24 @@ export interface Project {
   /** 项目工作目录，第一个为主目录；Agent 只能访问这些目录 */
   dirs: string[]
   createdAt: number
+}
+
+/** user：用户的情况和偏好；feedback：对做事方式的反馈；project：目标、决定、约束；reference：外部资源位置 */
+export type MemoryType = 'user' | 'feedback' | 'project' | 'reference'
+
+/** 项目记忆：同项目的所有会话共享 */
+export interface MemoryInput {
+  /** 文件名（不含 .md），小写字母、数字、连字符 */
+  name: string
+  /** 一句话摘要，注入系统提示词的索引 */
+  description: string
+  type: MemoryType
+  content: string
+}
+
+export interface Memory extends MemoryInput {
+  path: string
+  updatedAt: number
 }
 
 export interface Conversation {

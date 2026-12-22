@@ -28,6 +28,7 @@ const defaults: Settings = {
   sshHosts: [],
   toolPermissions: {},
   autoApprove: false,
+  autoMemory: true,
   language: 'zh',
   theme: 'dark',
   mcpConfig: '{\n  "mcpServers": {}\n}'

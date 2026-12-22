@@ -1,12 +1,13 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { spawn } from 'child_process'
 import { join } from 'path'
-import type { Attachment, ConversationPatch, Project, ProviderConfig, Rect, Settings } from '@shared/types'
+import type { Attachment, ConversationPatch, MemoryInput, Project, ProviderConfig, Rect, Settings } from '@shared/types'
 import { discardAgent, resolveConfirm, runAgent, stopAgent } from './agent'
 import * as browser from './browser'
 import { stopDriver } from './computer'
 import { listModels } from './llm'
 import { closeMcp, mcpStatus, reloadMcp } from './mcp'
+import { deleteMemory, deleteProjectMemory, listMemories, saveMemory } from './memory'
 import { fixPath, isMac, isWin } from './platform'
 import { getSettings, saveSettings } from './settings'
 import { deleteConversation, deleteProject, getConversation, listConversations, listProjects, saveProject, searchConversations, updateConversation } from './store'
@@ -136,7 +137,12 @@ function registerIpc() {
       browser.closeConv(cid)
       killConvTasks(cid, true)
     })
+    await deleteProjectMemory(id)
   })
+
+  ipcMain.handle('memory:list', (_e, projectId: string) => listMemories(projectId))
+  ipcMain.handle('memory:save', (_e, projectId: string, m: MemoryInput) => saveMemory(projectId, m))
+  ipcMain.handle('memory:delete', (_e, projectId: string, name: string) => deleteMemory(projectId, name))
 
   ipcMain.handle('agent:send', (_e, convId: string, projectId: string | undefined, text: string, attachments?: Attachment[]) => {
     if (win)

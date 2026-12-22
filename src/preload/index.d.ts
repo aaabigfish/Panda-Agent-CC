@@ -1,4 +1,4 @@
-import type { AgentEvent, AppInfo, AskAnswer, AskRequest, Attachment, BgTask, BrowserState, ConfirmRequest, Conversation, ConversationMeta, ConversationPatch, McpServerStatus, Project, ProviderConfig, Rect, Settings, Theme, ToolInfo } from '../shared/types'
+import type { AgentEvent, AppInfo, AskAnswer, AskRequest, Attachment, BgTask, BrowserState, ConfirmRequest, Conversation, ConversationMeta, ConversationPatch, McpServerStatus, Memory, MemoryInput, Project, ProviderConfig, Rect, Settings, Theme, ToolInfo } from '../shared/types'
 
 export interface BrowserApi {
   getState(convId: string): Promise<BrowserState>
@@ -50,7 +50,7 @@ export interface Api {
   openTerminal(dir: string): Promise<string>
   listProjects(): Promise<Project[]>
   saveProject(p: Project): Promise<void>
-  /** 同时删除项目下所有会话 */
+  /** 同时删除项目下所有会话和记忆 */
   deleteProject(id: string): Promise<void>
   send(convId: string, projectId: string | undefined, text: string, attachments?: Attachment[]): Promise<void>
   stop(convId: string): Promise<void>
@@ -64,8 +64,18 @@ export interface Api {
   pickFile(): Promise<string | null>
   browser: BrowserApi
   tasks: TasksApi
+  memory: MemoryApi
   onEvent(cb: (convId: string, e: AgentEvent) => void): () => void
   onConfirm(cb: (convId: string, r: ConfirmRequest) => void): () => void
+}
+
+export interface MemoryApi {
+  /** 按更新时间倒序 */
+  list(projectId: string): Promise<Memory[]>
+  save(projectId: string, m: MemoryInput): Promise<void>
+  /** 移入回收站 */
+  remove(projectId: string, name: string): Promise<void>
+  onChanged(cb: (projectId: string) => void): () => void
 }
 
 declare global {
