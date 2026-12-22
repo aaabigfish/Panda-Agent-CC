@@ -365,6 +365,9 @@ export async function runAgent(
             pendingConfirms.delete(requestId)
             if (!ok) throw new Error('用户拒绝执行该操作')
           }
+          // 状态行说明正在做什么（content 是整段文件内容，不放进去）
+          const { content: _, ...shown } = tc.args ?? {}
+          emit({ type: 'status', text: `正在执行 ${tc.name} ${JSON.stringify(shown).slice(0, 120)}` })
           const out = await tool.run(tc.args, { settings, signal: ac.signal, convId })
           if (typeof out === 'string') content = out
           else ({ content, images } = out)
@@ -373,6 +376,7 @@ export async function runAgent(
           content = `错误: ${(e as Error).message}`
         }
         await push({ role: 'tool', toolCallId: tc.id, name: tc.name, content, isError, images })
+        emit({ type: 'status', text: '' })
       }
       if (step === maxSteps - 1)
         emit({ type: 'error', error: `已达到最大步数 ${maxSteps}，已暂停。发送"继续"可接着执行，或在设置里调大/设为 0 不限` })
