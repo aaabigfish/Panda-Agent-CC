@@ -1,6 +1,7 @@
 import { BrowserWindow } from 'electron'
 import { randomUUID } from 'crypto'
 import type { AskAnswer, AskQuestion } from '@shared/types'
+import { notifyIfHidden } from '../tray'
 import type { ToolDef } from './types'
 
 const pending = new Map<string, (a: AskAnswer) => void>()
@@ -58,6 +59,7 @@ export const askTools: ToolDef[] = [
         pending.set(requestId, resolve)
         signal.addEventListener('abort', () => resolve(null), { once: true })
         send('agent:ask', convId, { requestId, questions: qs })
+        notifyIfHidden('等待你的回答', qs[0]?.question ?? '')
       })
       pending.delete(requestId)
       send('agent:ask-done', requestId)

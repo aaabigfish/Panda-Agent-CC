@@ -1,13 +1,15 @@
 import { app, BrowserWindow, dialog, shell, type MessageBoxOptions } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import { isMac } from './platform'
+import { confirmQuit } from './tray'
 
 const RELEASES_URL = 'https://github.com/aaabigfish/Panda-Agent-CC/releases/latest'
 
 let busy = false
 
 function box(win: BrowserWindow | null, opts: MessageBoxOptions) {
-  return win ? dialog.showMessageBox(win, opts) : dialog.showMessageBox(opts)
+  // 窗口隐藏在托盘时不能作为父窗口，否则对话框也看不见
+  return win?.isVisible() ? dialog.showMessageBox(win, opts) : dialog.showMessageBox(opts)
 }
 
 // 手动检查 GitHub Releases：有新版本询问是否下载，下载完询问是否重启安装。
@@ -64,7 +66,7 @@ export async function checkForUpdates(win: BrowserWindow | null): Promise<void> 
       defaultId: 0,
       cancelId: 1
     })
-    if (done.response === 0) autoUpdater.quitAndInstall()
+    if (done.response === 0 && confirmQuit()) autoUpdater.quitAndInstall()
   } catch (e) {
     await box(win, { type: 'error', title: '检查更新失败', message: '检查更新失败', detail: String((e as Error)?.message ?? e) })
   } finally {

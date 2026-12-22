@@ -3,6 +3,7 @@ import { spawn, type ChildProcess } from 'child_process'
 import { randomUUID } from 'crypto'
 import type { BgTask } from '@shared/types'
 import { isWin, SHELL_NAME } from './platform'
+import { refreshTray } from './tray'
 
 /** 启动 shell 命令；Windows 用 PowerShell，其他系统让命令自成进程组，结束时可以整组终止 */
 export function spawnShell(command: string, cwd: string): ChildProcess {
@@ -50,6 +51,7 @@ const tasks = new Map<string, Task>()
 
 function notify(convId: string) {
   for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('tasks:changed', convId)
+  refreshTray()
 }
 
 export function startTask(convId: string, title: string, command: string, cwd: string): Task {
@@ -106,6 +108,8 @@ export function killConvTasks(convId: string, remove = false) {
     if (remove) tasks.delete(t.info.id)
   }
 }
+
+export const runningTaskCount = () => [...tasks.values()].filter((t) => t.info.status === 'running').length
 
 export function killAllTasks() {
   for (const t of tasks.values()) if (t.info.status === 'running') killTree(t.child)

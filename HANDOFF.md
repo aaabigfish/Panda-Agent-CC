@@ -139,7 +139,7 @@ panda-agent-cc/
 ### 内置浏览器（src/main/browser.ts + tools/browser.ts）
 
 - 每个标签页是一个 `WebContentsView`，`addChildView` 叠在主窗口上；标签 id = `webContents.id`。
-- **标签页按会话隔离**：Tab 带 `convId`；`activeByConv: Map<convId, tabId>` 记录各会话的激活标签；`currentConv` 是界面当前会话（渲染进程切换会话时调 `browser:setConv`），`layout()` 只显示当前会话的激活标签。后台会话的标签页继续运行，可被该会话的 Agent 读取/操作；截图用 `capture()`，后台会话走 `capturePage(undefined, { stayHidden: true })`。删除会话/项目时 `closeConv` 关闭其标签页。标签页只在内存中，重启不保留；登录态（同一 partition）所有会话共享。
+- **标签页按会话隔离**：Tab 带 `convId`；`activeByConv: Map<convId, tabId>` 记录各会话的激活标签；`currentConv` 是界面当前会话（渲染进程切换会话时调 `browser:setConv`），`layout()` 只显示当前会话的激活标签。后台会话的标签页继续运行，可被该会话的 Agent 读取/操作；截图用 `capture()`，后台会话、窗口隐藏或最小化时走 `captureOffscreen()`（没显示在屏幕上的页面不绘制，需临时移到一个全透明的辅助窗口里截）。删除会话/项目时 `closeConv` 关闭其标签页。标签页只在内存中，重启不保留；登录态（同一 partition）所有会话共享。
 - 新会话在发第一条消息前就有一个 `draftId`（App.tsx），用于绑定浏览器；首次发送后它就成为会话 ID。
 - 入口：输入框底部 `+` 右侧的 Chrome 图标按钮（模型选择左侧），开关状态按会话记录（App `browserConvs`）。
 - 渲染进程 `BrowserPanel` 里的占位 div 用 ResizeObserver 把 bounds 发给主进程（`browser:bounds`）。WebContentsView 总在 DOM 之上，所以弹窗（确认/设置）或拖动分栏时传 `null` 隐藏视图。
@@ -214,6 +214,15 @@ panda-agent-cc/
 - 界面：项目会话顶部的“记忆”按钮打开管理弹窗（查看 / 编辑 / 删除 / 开关）；对话里会显示一行“已保存记忆：…”。
 - 单条删除和随项目删除都是移入系统回收站。
 
+### 系统托盘（src/main/tray.ts）
+
+- 点关闭按钮只隐藏窗口，会话和后台任务继续运行；第一次隐藏时弹一次提示（标记文件 `userData/tray-hint-shown`）。
+- 单击托盘图标打开窗口；右键菜单有打开、运行中的数量、退出。会话或后台任务数量变化时调用 `refreshTray()`。
+- 真正退出走 `before-quit` → `confirmQuit()`：有任务在运行时先询问。安装更新前也要先调它，因为 `quitAndInstall` 会先启动安装程序。
+- 窗口隐藏时，工具等待确认、ask_user 提问、任务结束或出错会弹系统通知（`notifyIfHidden`），点击通知打开窗口。
+- 安装版只允许一个实例，再次启动会唤回已有窗口；开发版不加锁，可与安装版同时运行。
+- 图标是内嵌在代码里的 PNG（16 / 32px）。
+
 ### IPC 列表（src/main/index.ts）
 
 - 设置：`settings:get`、`settings:save`
@@ -225,7 +234,7 @@ panda-agent-cc/
 - Agent：`agent:send(convId, projectId, text, attachments)`、`agent:stop`、`agent:confirm-response`
 - 对话框：`dialog:pickDir`、`dialog:pickFile`
 - 浏览器：`browser:state(convId)`、`browser:bounds`、`browser:setConv(convId)`、`browser:new(convId, url?)`、`browser:close`、`browser:activate`、`browser:navigate`、`browser:nav`；主进程推送 `browser:state`（带 convId）、`browser:show(convId)`
-- 所有窗口关闭时调用 `closeAllSsh()`、`stopDriver()`、`closeMcp()`，然后退出应用。
+- 退出应用时（`will-quit`）调用 `stopAllAgents()`、`closeAllSsh()`、`killAllTasks()`、`stopDriver()`、`closeMcp()`。
 
 ### 数据存储位置
 

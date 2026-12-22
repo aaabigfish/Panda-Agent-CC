@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { spawn } from 'child_process'
 import { join } from 'path'
 import type { Attachment, ConversationPatch, MemoryInput, Project, ProviderConfig, Rect, Settings } from '@shared/types'
-import { discardAgent, resolveConfirm, runAgent, stopAgent } from './agent'
+import { discardAgent, resolveConfirm, runAgent, runningCount, stopAgent, stopAllAgents } from './agent'
 import * as browser from './browser'
 import { stopDriver } from './computer'
 import { listModels } from './llm'
@@ -11,11 +11,12 @@ import { deleteMemory, deleteProjectMemory, listMemories, saveMemory } from './m
 import { fixPath, isMac, isWin } from './platform'
 import { getSettings, saveSettings } from './settings'
 import { deleteConversation, deleteProject, getConversation, listConversations, listProjects, saveProject, searchConversations, updateConversation } from './store'
-import { killAllTasks, killConvTasks, killTask, listTasks, taskOutput } from './tasks'
+import { killAllTasks, killConvTasks, killTask, listTasks, runningTaskCount, taskOutput } from './tasks'
 import { toolInfos } from './tools'
 import { resolveAsk } from './tools/ask'
 import type { AskAnswer } from '@shared/types'
 import { closeAllSsh } from './tools/ssh'
+import { initTray, showWindow } from './tray'
 import { checkForUpdates } from './updater'
 
 let win: BrowserWindow | null = null
@@ -85,6 +86,7 @@ function createWindow() {
   if (process.env.ELECTRON_RENDERER_URL) win.loadURL(process.env.ELECTRON_RENDERER_URL)
   else win.loadFile(join(__dirname, '../renderer/index.html'))
   browser.initBrowser(win)
+  initTray(win, () => ({ runs: runningCount(), tasks: runningTaskCount() }))
 }
 
 function registerIpc() {
@@ -178,7 +180,16 @@ function registerIpc() {
   ipcMain.handle('tasks:killAll', (_e, convId: string) => killConvTasks(convId))
 }
 
+// 窗口可能隐藏在托盘里，再次启动时唤回它，而不是另开一个（两个实例会互相覆盖数据）。
+// 开发版不加锁，可以和安装版同时运行。
+const primary = !app.isPackaged || app.requestSingleInstanceLock()
+if (!primary) app.quit()
+app.on('second-instance', showWindow)
+// macOS 点击 Dock 图标
+app.on('activate', showWindow)
+
 app.whenReady().then(() => {
+  if (!primary) return
   app.setAppUserModelId('com.panda.agentcc')
   registerIpc()
   createWindow()
@@ -192,6 +203,7 @@ app.on('window-all-closed', () => app.quit())
 
 // 清理放在 will-quit：macOS 上 Cmd+Q 退出时不会触发 window-all-closed
 app.on('will-quit', () => {
+  stopAllAgents()
   closeAllSsh()
   killAllTasks()
   stopDriver()

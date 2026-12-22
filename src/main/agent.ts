@@ -11,6 +11,7 @@ import { getSettings } from './settings'
 import { deleteConversation, getConversation, getProject, saveConversation } from './store'
 import { findTool, getTools, isMemoryTool, permissionOf } from './tools'
 import { truncate } from './tools/types'
+import { notifyIfHidden, refreshTray } from './tray'
 
 interface Run {
   ac: AbortController
@@ -21,6 +22,13 @@ const runs = new Map<string, Run>()
 const pendingConfirms = new Map<string, (ok: boolean) => void>()
 
 export const isRunning = (convId: string) => runs.has(convId)
+
+export const runningCount = () => runs.size
+
+/** 退出应用时调用：结束正在执行的命令，避免留下孤儿进程 */
+export function stopAllAgents() {
+  for (const r of runs.values()) r.ac.abort()
+}
 
 export function stopAgent(convId: string) {
   runs.get(convId)?.ac.abort()
@@ -235,6 +243,7 @@ export async function runAgent(
   const run: Run = { ac: new AbortController(), deleted: false }
   const ac = run.ac
   runs.set(convId, run)
+  refreshTray()
   const emit = (e: AgentEvent) => !win.isDestroyed() && win.webContents.send('agent:event', convId, e)
 
   const now = Date.now()
@@ -365,6 +374,7 @@ export async function runAgent(
               pendingConfirms.set(requestId, resolve)
               ac.signal.addEventListener('abort', () => resolve(false), { once: true })
               win.webContents.send('agent:confirm', convId, { requestId, tool: tc.name, args: tc.args })
+              notifyIfHidden('等待你的确认', `「${conv.title}」要执行 ${tc.name}`)
             })
             pendingConfirms.delete(requestId)
             if (!ok) throw new Error('用户拒绝执行该操作')
@@ -388,14 +398,17 @@ export async function runAgent(
         emit({ type: 'error', error: `已达到最大步数 ${maxSteps}，已暂停。发送"继续"可接着执行，或在设置里调大/设为 0 不限` })
     }
     emit({ type: 'done' })
+    notifyIfHidden('任务已结束', conv.title)
   } catch (e) {
     if (ac.signal.aborted) {
       if (partial) await push({ role: 'assistant', content: partial + '\n\n*[已中断]*' })
       emit({ type: 'done' })
     } else {
       emit({ type: 'error', error: (e as Error).message })
+      notifyIfHidden('任务出错', `「${conv.title}」${(e as Error).message}`)
     }
   } finally {
     runs.delete(convId)
+    refreshTray()
   }
 }

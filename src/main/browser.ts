@@ -219,12 +219,12 @@ export function nav(id: number, action: 'back' | 'forward' | 'reload' | 'stop') 
   else c.stop()
 }
 
-/** 截图：当前会话的标签页会展开面板显示后再截；后台会话的标签页直接离屏截图 */
+/** 截图：当前会话的标签页会展开面板显示后再截；后台会话的标签页、窗口隐藏或最小化时借用透明窗口截图 */
 export async function capture(id: number) {
   const t = tabs.get(id)
   if (!t) throw new Error(`标签页 ${id} 不存在`)
   activateTab(id)
-  if (t.convId === currentConv) {
+  if (t.convId === currentConv && win?.isVisible() && !win.isMinimized()) {
     if (!bounds) {
       showPanel(t.convId)
       await new Promise<void>((resolve) => {
@@ -235,7 +235,41 @@ export async function capture(id: number) {
     await new Promise((r) => setTimeout(r, 200))
     return wc(t).capturePage()
   }
-  return wc(t).capturePage(undefined, { stayHidden: true })
+  return captureOffscreen(t)
+}
+
+/**
+ * 没有显示在屏幕上的页面不会绘制，capturePage 会报错或一直等待（stayHidden 也一样）。
+ * 截图时把标签页临时移到一个全透明、不抢焦点、不接收鼠标的窗口里，截完放回主窗口。
+ */
+async function captureOffscreen(t: Tab): Promise<Electron.NativeImage> {
+  const { width, height } = bounds ?? { width: 1280, height: 800 }
+  const helper = new BrowserWindow({ width, height, show: false, frame: false, skipTaskbar: true, focusable: false })
+  helper.setOpacity(0)
+  helper.setIgnoreMouseEvents(true)
+  try {
+    win?.contentView.removeChildView(t.view)
+    helper.contentView.addChildView(t.view)
+    t.view.setBounds({ x: 0, y: 0, width, height })
+    t.view.setVisible(true)
+    helper.showInactive()
+    // 首帧画出来之前截图会报错或为空，稍等重试
+    for (let i = 0; i < 10; i++) {
+      await new Promise((r) => setTimeout(r, 200))
+      const img = await Promise.race([
+        wc(t).capturePage().catch(() => null),
+        new Promise<null>((r) => setTimeout(() => r(null), 1500))
+      ])
+      if (img && !img.isEmpty()) return img
+    }
+    throw new Error('截图失败：页面没有完成绘制')
+  } finally {
+    helper.contentView.removeChildView(t.view)
+    // 截图途中标签页可能已被关闭
+    if (tabs.has(t.id) && win && !win.isDestroyed()) win.contentView.addChildView(t.view)
+    helper.destroy()
+    layout()
+  }
 }
 
 /** 让渲染进程打开该会话的浏览器面板（Agent 打开网页时调用） */
