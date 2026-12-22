@@ -86,7 +86,7 @@ function toToolDef(server: string, client: Client, t: { name: string; descriptio
 async function connect(conn: Conn, cfg: ServerConfig, myGen: number) {
   try {
     const transport = makeTransport(cfg)
-    const client = new Client({ name: 'panda-agent-cc', version: '1.0.0' })
+    const client = new Client({ name: 'pureclaude', version: '1.0.0' })
     let stderr = ''
     if (transport instanceof StdioClientTransport) transport.stderr?.on('data', (d: Buffer) => (stderr = (stderr + d.toString()).slice(-2000)))
     client.onclose = () => {

@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm'
 import rehypeHighlight from 'rehype-highlight'
 import type { AskRequest, Attachment, BgTask, ChatMessage, Project, Settings, ThinkingEffort } from '@shared/types'
 import AskCard from './AskCard'
+import logo from './assets/logo.svg'
 import { fmtSize, readAttachment } from './attachments'
 import { PlusIcon } from './icons'
 
@@ -343,7 +344,7 @@ export default function Chat({ settings, project, onEditProject, onOpenMemory, o
           {messages.length === 0 && !streaming && (
             <div className="text-center mt-[22vh]">
               <div className="font-serif text-[34px] text-fg flex items-center justify-center gap-3">
-                <span className="text-accent text-[30px]">✻</span>
+                <img src={logo} alt="" className="w-9 h-9" draggable={false} />
                 {greeting()}
               </div>
               <div className="text-mute mt-3 text-[13px]">本地文件 · Shell · SSH · 浏览器 · 电脑操控 · MCP</div>
@@ -422,7 +423,7 @@ export default function Chat({ settings, project, onEditProject, onOpenMemory, o
           {streaming && <Markdown text={streaming} />}
           {running && !streaming && !thinking && !ask && (
             <div className="flex items-center gap-2 text-mute text-[13px]">
-              <span className="shrink-0 text-accent text-lg animate-spin [animation-duration:2.5s]">✻</span>
+              <img src={logo} alt="" className="shrink-0 w-4 h-4 animate-spin [animation-duration:2.5s]" />
               <span className="min-w-0 truncate" title={status || undefined}>
                 {status || '思考中…'}
               </span>

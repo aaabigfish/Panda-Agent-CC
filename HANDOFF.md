@@ -1,4 +1,4 @@
-# Panda Agent CC 开发交接文档
+# PureClaude 开发交接文档
 
 > 用途：在新会话里继续开发时，先让 AI 读这个文件。
 
@@ -13,7 +13,7 @@
 3. 能打开浏览器；LLM 可以读取浏览器里打开的内容，并能操作浏览器和我的鼠标键盘
 4. 能 SSH 到云服务器，自动跑脚本
 5. 能直接操作电脑上的目录和文件（读取、写入、删除）
-6. 应用名：Panda Agent CC
+6. 应用名：PureClaude（原名 Panda Agent CC）
 
 ## 2. 分阶段计划
 
@@ -26,7 +26,7 @@
 ## 3. 技术栈
 
 - Electron 33 + electron-vite 2 + React 18 + TypeScript 5.7
-- Tailwind v4：通过 `@tailwindcss/vite` 接入，主题色在 `styles.css` 里用 `@theme` 定义，视觉上对齐 Claude Desktop 暗色主题（暖灰底 `#262624`、Claude 橙 `#d97757`、AI 回复用衬线字体）。新增颜色请用语义变量：`bg/panel/card/hover/line/fg/sub/mute/accent/success/danger/warning/code`，不要再写 `red-400` 这类硬编码颜色；按钮类有 `.btn`、`.btn-primary`、`.btn-danger`
+- Tailwind v4：通过 `@tailwindcss/vite` 接入，主题色在 `styles.css` 里用 `@theme` 定义，暖灰底 `#262624`，主色取自图标的紫色（暗色 `#9b6dff`、浅色 `#7c3aed`），AI 回复用衬线字体。新增颜色请用语义变量：`bg/panel/card/hover/line/fg/sub/mute/accent/success/danger/warning/code`，不要再写 `red-400` 这类硬编码颜色；按钮类有 `.btn`、`.btn-primary`、`.btn-danger`
 - 主题：`Settings.theme` 为 `dark` / `light` / `system`。`system` 由渲染层（`SettingsDialog.tsx` 的 `applyTheme`）按 `prefers-color-scheme` 换算成深色或浅色，并监听系统切换；主进程的 `win:theme` 只会收到 `dark` 或 `light`。
 - 启动恢复：`App.tsx` 用渲染进程 localStorage 记 `lastConvId` / `lastProjectId`，启动时优先恢复上次会话（含所属项目），会话已删则回退到上次项目；`restoredRef` 保证恢复完成前不会覆盖已存的值
 - LLM：
@@ -45,7 +45,7 @@ panda-agent-cc/
 ├─ package.json            # scripts: dev / build / preview / typecheck / dist
 ├─ .npmrc                  # electron / electron-builder 镜像指向 npmmirror
 ├─ electron.vite.config.ts # main / preload / renderer 都配置了 @shared 别名，指向 src/shared
-├─ electron-builder.yml    # appId com.panda.agentcc
+├─ electron-builder.yml    # appId com.pureclaude.app
 ├─ tsconfig.json / tsconfig.node.json / tsconfig.web.json
 └─ src/
    ├─ shared/types.ts      # 主进程和渲染进程共用的类型
@@ -143,7 +143,7 @@ panda-agent-cc/
 - 新会话在发第一条消息前就有一个 `draftId`（App.tsx），用于绑定浏览器；首次发送后它就成为会话 ID。
 - 入口：输入框底部 `+` 右侧的 Chrome 图标按钮（模型选择左侧），开关状态按会话记录（App `browserConvs`）。
 - 渲染进程 `BrowserPanel` 里的占位 div 用 ResizeObserver 把 bounds 发给主进程（`browser:bounds`）。WebContentsView 总在 DOM 之上，所以弹窗（确认/设置）或拖动分栏时传 `null` 隐藏视图。
-- Session：`persist:browser`，登录态保存在 `%APPDATA%\Panda Agent CC\Partitions\browser`，重启后保留。UA 改成标准 Chrome UA。
+- Session：`persist:browser`，登录态保存在 `%APPDATA%\PureClaude\Partitions\browser`，重启后保留。UA 改成标准 Chrome UA。
 - 谷歌登录：Chrome UA 会被谷歌判定为“不安全的浏览器”，因此只对 `accounts.google.com` 伪装成 Firefox：
   - `onBeforeSendHeaders` 删除 `sec-ch-ua*` 请求头，并替换 UA。
   - `did-start-navigation` 中按 URL 调用 `setUserAgent`，保证页面内 `navigator.userAgent` 与请求头一致。
@@ -151,7 +151,7 @@ panda-agent-cc/
 - 只能打开 `http` / `https` 地址（`normalizeUrl` 对其他协议直接报错）：`file://` 能读到工作目录之外的文件，而 `browser_open` / `browser_read` 是免确认的。
 - `window.open` 转为新标签页（同样只限 `http` / `https`）；console 日志每个标签最多保留 300 条。
 - LLM 调用 `browser_open` / `browser_screenshot` 时若面板没打开，主进程发 `browser:show(convId)` 让渲染进程打开该会话的面板。工具通过 `ToolContext.convId` 只操作本会话的标签页。
-- 工具：`browser_tabs`、`browser_open`、`browser_nav`、`browser_read`（给可交互元素编号 `[n]`，即 `data-panda-ref`）、`browser_screenshot`、`browser_click`、`browser_type`、`browser_press`、`browser_eval`、`browser_console`。click/type/press/eval 为危险工具，默认 ask。
+- 工具：`browser_tabs`、`browser_open`、`browser_nav`、`browser_read`（给可交互元素编号 `[n]`，即 `data-agent-ref`）、`browser_screenshot`、`browser_click`、`browser_type`、`browser_press`、`browser_eval`、`browser_console`。click/type/press/eval 为危险工具，默认 ask。
 - 截图：`capturePage` → 缩放到宽 ≤1280 → JPEG(75) → base64，放在 tool 消息的 `images` 字段。
   - Anthropic：tool_result 的 content 为 `[text, image]` 数组。
   - OpenAI：tool 消息只能是文本，所以在这批 tool 消息后追加一条带 `image_url` 的 user 消息。
@@ -223,6 +223,14 @@ panda-agent-cc/
 - 安装版只允许一个实例，再次启动会唤回已有窗口；开发版不加锁，可与安装版同时运行。
 - 图标是内嵌在代码里的 PNG（16 / 32px）。
 
+### 改名（src/shared/brand.ts + src/main/migrate.ts）
+
+- 2026-12-22 由 Panda Agent CC 改名为 PureClaude。界面和主进程的名字都取自 `APP_NAME`；再改名时还要改 `package.json`、`package-lock.json`、`electron-builder.yml`、`renderer/index.html`，并处理 `OLD_APP_NAME` 的迁移链。
+- 数据目录跟着应用名变：首次启动时 `migrateUserData()` 把旧目录复制过来（跳过缓存），旧目录原样保留。必须在 app ready 前执行，因为 API Key 的解密密钥在 `Local State` 里。
+- macOS 的解密密钥存在钥匙串里、按应用名区分，改名后旧密文解不开，需要重新填 API Key。
+- `nsis.guid` 固定为旧 appId 算出的值，旧版才能原地升级，不要删。
+- GitHub 仓库由 Panda-Agent-CC 改名为 PureClaude；已发布的旧版仍请求旧地址，靠 GitHub 的跳转检查更新，所以不要再新建名为 Panda-Agent-CC 的仓库。
+
 ### IPC 列表（src/main/index.ts）
 
 - 设置：`settings:get`、`settings:save`
@@ -238,7 +246,7 @@ panda-agent-cc/
 
 ### 数据存储位置
 
-- 设置：`%APPDATA%/Panda Agent CC/settings.json`（Electron 的 userData 目录，名字取自 productName）
+- 设置：`%APPDATA%/PureClaude/settings.json`（Electron 的 userData 目录，名字取自 productName）
 - 会话：`userData/conversations/{id}.json`
 - 项目：`userData/projects.json`
 - 项目记忆：`userData/memory/{projectId}/{name}.md`
@@ -277,7 +285,7 @@ npm install
 
 ### 发布新版本（手动检查更新）
 
-- 仓库地址：https://github.com/aaabigfish/Panda-Agent-CC 。git 需要走代理推送：`git -c http.proxy=http://127.0.0.1:7890 push`。
+- 仓库地址：https://github.com/aaabigfish/PureClaude 。git 需要走代理推送：`git -c http.proxy=http://127.0.0.1:7890 push`。
 - 更新用 electron-updater（src/main/updater.ts）：启动时不再自动检查，只能通过顶部菜单“帮助 → 检查更新”（或“关于”弹窗里的按钮）手动检查；仅安装版可用。检查到新版本后询问是否下载，下载完询问是否立即重启，选“稍后”则在退出时自动安装。
 - 顶部菜单栏在 MenuBar.tsx：包含“设置”“帮助（检查更新 / 关于）”。窗口按钮叠加在菜单栏右侧（titleBarOverlay 高 40，菜单栏 h-10、pr-[150px]）。
 - 发版流程：
@@ -290,13 +298,13 @@ npm install
 ## 7. 已知问题和待验证项
 
 - [x] 窗口能正常打开（已在本机验证）。
-- **从 TRAE 终端启动的 Electron 会继承沙箱限制**：写 `%APPDATA%\Panda Agent CC` 时报 EPERM，Cache 报“拒绝访问”。请在系统自带的终端（Windows Terminal / PowerShell）里运行 `npm run dev`。
+- **从 TRAE 终端启动的 Electron 会继承沙箱限制**：写 `%APPDATA%\PureClaude` 时报 EPERM，Cache 报“拒绝访问”。请在系统自带的终端（Windows Terminal / PowerShell）里运行 `npm run dev`。
 - LLM 请求通过 Electron `net.fetch` 走系统代理；Chromium 不允许设置 `content-length` 等请求头，`llm/index.ts` 的 `proxyFetch` 会把它们剔除。
 - [x] 真实对话、内置浏览器已实测。
 - [x] SSH 跑脚本已实测。
 - [x] 安装包（`npm run dist`）安装后能正常运行。
 - [ ] Computer Use 端到端实测（LLM 截图 → 点击/输入）。
-- [ ] MCP 连接真实服务器实测（stdio 需本机有 node/npx）。
+- [x] MCP 连接真实服务器已实测（stdio 和免登录的远程服务；需要 OAuth 登录的服务还不支持）。
 - [ ] 多显示器、非 100% 缩放下的坐标准确性。
 - [ ] 默认模型名可能需要修正。
 - [ ] renderer 打包后约 988KB（highlight.js 全量引入），以后可以改成按需加载语言。
@@ -304,7 +312,7 @@ npm install
 ## 8. 下一步
 
 1. 实测 Computer Use：让 LLM 截图、打开记事本并输入中文、快捷键操作。
-2. 实测 MCP：设置 → MCP 填入示例（filesystem），确认状态为已连接、工具权限页出现分组，并让 LLM 调用。
+2. 可选：连接器（MCP 的 OAuth 登录 + 可视化管理页，2026-12-22 评估过，暂不做）。
 3. 可选：多显示器支持、browser_network、highlight.js 按需加载。
 
 ## 9. macOS / Linux 支持
@@ -319,9 +327,9 @@ npm run dist:linux   # 生成 x64 的 AppImage + deb
 npm run release:mac / release:linux   # 打包并上传到 GitHub Release，环境变量同 Windows 发版
 ```
 
-- macOS 包只能在 Mac 上打。没有 Developer ID 证书，所以包未经公证：从网上下载后首次打开会被系统拦截，要到 系统设置 → 隐私与安全性 里点“仍要打开”（macOS 15 起右键“打开”已不能绕过），或执行 `xattr -cr "/Applications/Panda Agent CC.app"`。
+- macOS 包只能在 Mac 上打。没有 Developer ID 证书，所以包未经公证：从网上下载后首次打开会被系统拦截，要到 系统设置 → 隐私与安全性 里点“仍要打开”（macOS 15 起右键“打开”已不能绕过），或执行 `xattr -cr "/Applications/PureClaude.app"`。
 - Linux 包的架构写在脚本里（`--x64`），要 arm64 用 `npx electron-builder --linux --arm64`。
-- 没有 `build/` 图标目录，三个平台用的都是 Electron 默认图标。
+- 图标在 `build/`：`icon.svg`（源文件）、`icon-small.svg`（切面更少，用于 ≤32px）、`icon.png`（1024px，macOS / Linux）、`icon.ico`（Windows，小尺寸用简化版）。界面用 `renderer/src/assets/logo.svg`，托盘图标内嵌在 `tray.ts`，换图标时要一起换。
 
 ### 各平台差异
 
@@ -336,7 +344,7 @@ npm run release:mac / release:linux   # 打包并上传到 GitHub Release，环�
 - `fixPath()`：macOS / Linux 从桌面启动时拿不到 shell 配置里的 PATH，启动时跑一次 `$SHELL -ilc /usr/bin/env` 取回，之后再连 MCP。
 - macOS 权限：鼠标键盘需要“辅助功能”，截屏需要“录屏与系统录音”，没授权时工具会返回带路径的中文提示。未签名的包每次重装后可能要重新授权。
 - 退出清理（SSH、驱动、MCP）在 `will-quit` 里做，因为 macOS 上 Cmd+Q 不触发 `window-all-closed`。
-- 内置浏览器的 UA 按平台生成。数据目录：macOS `~/Library/Application Support/Panda Agent CC`，Linux `~/.config/Panda Agent CC`。
+- 内置浏览器的 UA 按平台生成。数据目录：macOS `~/Library/Application Support/PureClaude`，Linux `~/.config/PureClaude`。
 
 ### 验证情况
 

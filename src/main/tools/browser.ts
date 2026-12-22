@@ -24,11 +24,11 @@ function waitLoad(c: WebContents, timeoutMs = 20000) {
 
 const info = (c: WebContents) => `标签页 ${c.id}: ${c.getTitle()}\nURL: ${c.getURL()}`
 
-// 在页面里给可交互元素编号（data-panda-ref），并提取正文文本
+// 在页面里给可交互元素编号（data-agent-ref），并提取正文文本
 const SNAPSHOT_JS = (selector: string | undefined, maxChars: number) => `(() => {
   const root = ${selector ? `document.querySelector(${JSON.stringify(selector)})` : 'document.body'}
   if (!root) return { error: '未找到元素: ' + ${JSON.stringify(selector ?? '')} }
-  document.querySelectorAll('[data-panda-ref]').forEach(e => e.removeAttribute('data-panda-ref'))
+  document.querySelectorAll('[data-agent-ref]').forEach(e => e.removeAttribute('data-agent-ref'))
   const sel = 'a[href],button,input:not([type=hidden]),textarea,select,summary,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=option],[contenteditable=""],[contenteditable=true],[onclick]'
   const items = []
   let n = 0
@@ -36,7 +36,7 @@ const SNAPSHOT_JS = (selector: string | undefined, maxChars: number) => `(() => 
     const r = el.getBoundingClientRect()
     const st = getComputedStyle(el)
     if (r.width === 0 || r.height === 0 || st.visibility === 'hidden' || st.display === 'none') continue
-    el.setAttribute('data-panda-ref', ++n)
+    el.setAttribute('data-agent-ref', ++n)
     const tag = el.tagName.toLowerCase()
     const type = el.getAttribute('type')
     const label = (el.getAttribute('aria-label') || el.innerText || el.value || el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('alt') || '').trim().replace(/\\s+/g, ' ').slice(0, 80)
@@ -57,7 +57,7 @@ const SNAPSHOT_JS = (selector: string | undefined, maxChars: number) => `(() => 
 /** 定位元素并滚动到可视区，返回中心点坐标 */
 async function locate(c: WebContents, ref?: number, selector?: string) {
   if (ref == null && !selector) throw new Error('需要提供 ref 或 selector')
-  const q = ref != null ? `[data-panda-ref="${ref}"]` : selector!
+  const q = ref != null ? `[data-agent-ref="${ref}"]` : selector!
   const r = await c.executeJavaScript(`(() => {
     const el = document.querySelector(${JSON.stringify(q)})
     if (!el) return null
@@ -201,7 +201,7 @@ export const browserTools: ToolDef[] = [
     async run({ tabId, ref, selector, text, clear, submit }, ctx) {
       const c = browser.getWebContents(ctx.convId, tabId)
       await locate(c, ref, selector)
-      const q = ref != null ? `[data-panda-ref="${ref}"]` : selector
+      const q = ref != null ? `[data-agent-ref="${ref}"]` : selector
       await c.executeJavaScript(`(() => {
         const el = document.querySelector(${JSON.stringify(q)})
         el.focus()

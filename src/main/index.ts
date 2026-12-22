@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { spawn } from 'child_process'
 import { join } from 'path'
+import { APP_NAME, OLD_APP_NAME } from '@shared/brand'
 import type { Attachment, ConversationPatch, MemoryInput, Project, ProviderConfig, Rect, Settings } from '@shared/types'
 import { discardAgent, resolveConfirm, runAgent, runningCount, stopAgent, stopAllAgents } from './agent'
 import * as browser from './browser'
@@ -8,6 +9,7 @@ import { stopDriver } from './computer'
 import { listModels } from './llm'
 import { closeMcp, mcpStatus, reloadMcp } from './mcp'
 import { deleteMemory, deleteProjectMemory, listMemories, saveMemory } from './memory'
+import { migrateUserData } from './migrate'
 import { fixPath, isMac, isWin } from './platform'
 import { getSettings, saveSettings } from './settings'
 import { deleteConversation, deleteProject, getConversation, listConversations, listProjects, saveProject, searchConversations, updateConversation } from './store'
@@ -57,7 +59,7 @@ function createWindow() {
     height: 820,
     minWidth: 900,
     minHeight: 600,
-    title: 'Panda Agent CC',
+    title: APP_NAME,
     backgroundColor: '#262624',
     autoHideMenuBar: true,
     // 隐藏系统标题栏：Windows / Linux 的窗口按钮叠加在页面右上角，macOS 的红绿灯在左上角
@@ -188,9 +190,13 @@ app.on('second-instance', showWindow)
 // macOS 点击 Dock 图标
 app.on('activate', showWindow)
 
+// 用 --user-data-dir 指定了其他目录时不迁移
+const defaultDir = join(app.getPath('appData'), APP_NAME)
+if (primary && app.getPath('userData') === defaultDir) migrateUserData(join(app.getPath('appData'), OLD_APP_NAME), defaultDir)
+
 app.whenReady().then(() => {
   if (!primary) return
-  app.setAppUserModelId('com.panda.agentcc')
+  app.setAppUserModelId('com.pureclaude.app')
   registerIpc()
   createWindow()
   // MCP 的 stdio 服务器（npx 等）依赖 PATH，先修正再连接

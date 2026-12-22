@@ -1,13 +1,14 @@
 import { app, BrowserWindow, dialog, Menu, nativeImage, Notification, Tray, type MessageBoxSyncOptions } from 'electron'
+import { APP_NAME } from '@shared/brand'
 import { existsSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { isMac, isWin } from './platform'
 
 // 系统托盘：点关闭按钮只隐藏窗口，会话和后台任务继续运行；从托盘菜单（或 Cmd+Q）才真正退出。
 
-/** 与界面左上角相同的 PA 标志，16px 和 32px（高分屏） */
-const ICON_1X = 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAAXNSR0IArs4c6QAAAUNJREFUOE9jZGBgYLheEaHA9P9/PQMDQwKITwA8+M/A8OA/I2OiZseKB4xQzfcJ6cIi/+AfI2Mi483y8PlE2oxhxn8GhgMgA0C2K5DhApCWByAD/oNYwq5hDEIOfgyMzCxgs/7//cPw7sAmhre7V8Hl/v/5zfBq4zyGT+cOw+3DMAAk+fnCEQaJ8GywohcrpzKI+ScysInJgPkfT+9neLl2JnEG/PvxjeHdgY0MYv5JDD9fPGZgFRRhAIk96CvBbQDMC/9+fgc7l1NRi4HPyBbsHU55NQZORQ2410CmYPUCshMVinrgzodZ++3OFYYnc1rAXLwGgGwGOf/Px7dgZ3Mpa6OEzbe7V/EbIJNSw8ClooMScCAxZG/AXUBmOkC4gGwDbpSH72dkYHAg04AFlGQmhn+MjI6MsOzM+P//fCJdgpKdAVvzuuZmvEG/AAAAAElFTkSuQmCC'
-const ICON_2X = 'iVBORw0KGgoAAAANSUhEUgAAACAAAAAgCAYAAABzenr0AAAAAXNSR0IArs4c6QAAAjlJREFUWEfNlz1Iw1AQx/8vfqGDQoXq0KGiUEQnwVGog6sOgu3mB4KDm4g6CFZwUBE3B0G0blZw0NWhFUfBSVFBMYPgFyo6KGrNkzQmXGOSpm1o2q0v9y6/+9+9lzsG3e9sKuwXJKmfMxZkQFD/PIf/IgdEBogSY5vN81sJ6oPRPxcTfTNgLJLDS+xv4TwSWNyeVTdoAOeTobhDEduBEQMLsQbZMAVwMRnaADBgZ6eDNtHAQmyQnU2FgwLncQcd23YlMdbJXIpegeQ8IgNcA/DbxnbQkAMJGYA76DNbV6LbAChOAN/wNKqaWg3l5D9JPCf28LS//e+5f2wJ5V6fUl8Wdmk3oVENWAGom98vT3CzNqf5qu3qgyfYDVZSqq3pbYwiMkwBBaBO6Lo+QiNo6fMDD7vreDs+NC3OrACq2zrg7RmCUFGZcvh6FMf9ziqqGltQHxpFabUHybdn8GQSZR5vmo0ZgSMAVH5Zse+XR9S0d6be+fVwA3F53BkFqMxUXnVdTcv3062mVKY0ZFTADF2Vn6ZFlv8utoL3q1PQE6Ha5lSE+k16Set6RzS5acHSdas0ZFQg01GikZqpZXUn5AWgPxVWHwKzQPICoEVpJDNNA62PrG5CM3J69umdQJ1ThczSkLMC9OxbHTVaI0YqFefXMNuuIh97VuB2PI1VackKMYyYSxR1vy2X4VxSQRlMZIDUQKoMJ4Vqz9NHMw1CkvpdG07VOvlTY4YDfoeGVVHpUnlUEoQD/Xj+C8A2lb790o3CAAAAAElFTkSuQmCC'
+/** build/icon-small.svg 渲染成的 PNG，16px 和 32px（高分屏） */
+const ICON_1X = 'iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAAXNSR0IArs4c6QAAAv5JREFUOE91k99rHFUcxc/3zq+dmWx3R7KbddskKwhqg0/CRtDS+iQohWalLykqKLa0f0FTDB1RsNDXCkIlqE+F0KYlDxbxQfEptWlqaSSNLdpsaNJks5nt7uz8uHfnSlIaal3P4/3x4X7PuYfwP3IPyx6rEE6vkKYvryhvT05Sq9tRenbxy4+ikSjBSUqhnLIJC404MDVbjQPMJQxnJiZo6uk7O4BvP7479YAVyhHTioYJPN/PsHQvgUcMHU1GKmlGEACMYbkQNn4dn8iOboF2ADffn13yud2/ZKTRsJT4/qYloWtGmNKxHvu8mEtrcQy0PGC46dU+ueTkdgB3PpgZaXbMS4qlQJo6Hq3raISbtare+/sCs/02wxsBM3sG+wyDVloY8gWaEpXjV5yp7RfcPPLbjLSsMjMYwoebcQfhDxvhy6MHp4vtrX3XlezWYuNcTs0cH2K1sMC1lLeBa0evZofpxrH5veDJPFEUGcFfwrHvUWF3mCbXTZ426+hBabXNxt/lepR55XVLf/iHQKyoQ7RwYmaO/OpLpcyyqZOA1/F/cc6dPtAtsvF3Ny6WhKyYPQo0mxCI5DLx059fVAWrgAsknOPRrur3zmfffdgNcP6t6s9OytyvaQKZ5v0gb3Wuk3TdHrSpjuwuLaitCr/vttebXR2kY7Pb8z+RC8kG9y+ulRQvNWCHihbGSpMXn9s2UY6dmgHMspeqB9m+O+bmknnF0V+tPPHhwWvT1nqGndel+l4mrRmSCCKga4M/Hhh+DBgfP4FQ+aqdvwvLFmivtSN/fqDDOvpPiV/ymiL/Tk63egMyIZgKkETAtcqLV/c9jnFLfOxUS83fsmHkACLUF2Xbqect4Ss84EhCmSXWyUjJ+43YSgd7Lu+z/vUTvS/GLmSc2ptAvBuKhjhigv1ZUCm2gJQORBxIJATU1poszg58M7qd1H/KJM8eHgEXJ2EoZa9qBunVkokk4VJqc6SoZ9QLn3Yv07Oxya+P7BXr+lncfsFQk+QQTbpd6/wPaWBNaAXCNBwAAAAASUVORK5CYII='
+const ICON_2X = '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'
 
 let tray: Tray | null = null
 let win: BrowserWindow | null = null
@@ -49,10 +50,10 @@ export function notifyIfHidden(title: string, body: string) {
 export function refreshTray() {
   if (!tray || tray.isDestroyed()) return
   const busy = busyText()
-  tray.setToolTip(busy ? `Panda Agent CC\n正在运行：${busy}` : 'Panda Agent CC')
+  tray.setToolTip(busy ? `${APP_NAME}\n正在运行：${busy}` : APP_NAME)
   tray.setContextMenu(
     Menu.buildFromTemplate([
-      { label: '打开 Panda Agent CC', click: showWindow },
+      { label: `打开 ${APP_NAME}`, click: showWindow },
       { label: busy ? `正在运行：${busy}` : '没有正在运行的任务', enabled: false },
       { type: 'separator' },
       { label: '退出', click: () => app.quit() }
@@ -70,7 +71,7 @@ export function confirmQuit(): boolean {
   if (busy) {
     const opts: MessageBoxSyncOptions = {
       type: 'warning',
-      title: '退出 Panda Agent CC',
+      title: `退出 ${APP_NAME}`,
       message: `${busy}正在运行，退出会中断它们`,
       buttons: ['仍要退出', '取消'],
       defaultId: 1,
@@ -93,7 +94,7 @@ function hideWindow(w: BrowserWindow) {
   // 只在第一次提示，避免用户以为应用已经退出
   const flag = join(app.getPath('userData'), 'tray-hint-shown')
   if (existsSync(flag)) return
-  notify('Panda Agent CC 仍在后台运行', '任务会继续执行。点击托盘图标可重新打开，右键选择"退出"可完全关闭。')
+  notify(`${APP_NAME} 仍在后台运行`, '任务会继续执行。点击托盘图标可重新打开，右键选择"退出"可完全关闭。')
   try {
     writeFileSync(flag, '')
   } catch {

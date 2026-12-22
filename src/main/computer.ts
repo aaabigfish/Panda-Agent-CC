@@ -1,4 +1,5 @@
 import { execFile, spawn, type ChildProcessWithoutNullStreams } from 'child_process'
+import { APP_NAME } from '@shared/brand'
 import { desktopCapturer, screen, systemPreferences } from 'electron'
 import { isMac, isWin } from './platform'
 
@@ -11,7 +12,7 @@ const CS = String.raw`
 using System;
 using System.Runtime.InteropServices;
 using System.Threading;
-public static class PandaInput {
+public static class InputDriver {
   [StructLayout(LayoutKind.Sequential)] struct MOUSEINPUT { public int dx; public int dy; public uint mouseData; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
   [StructLayout(LayoutKind.Sequential)] struct KEYBDINPUT { public ushort wVk; public ushort wScan; public uint dwFlags; public uint time; public IntPtr dwExtraInfo; }
   [StructLayout(LayoutKind.Explicit)] struct InputUnion { [FieldOffset(0)] public MOUSEINPUT mi; [FieldOffset(0)] public KEYBDINPUT ki; }
@@ -93,12 +94,12 @@ $ProgressPreference = 'SilentlyContinue'
 Add-Type -TypeDefinition @'
 ${CS}
 '@
-[PandaInput]::Init()
+[InputDriver]::Init()
 [Console]::Out.WriteLine('READY')
 while ($true) {
   $l = [Console]::In.ReadLine()
   if ($l -eq $null) { break }
-  try { [Console]::Out.WriteLine('OK ' + [PandaInput]::Exec($l)) }
+  try { [Console]::Out.WriteLine('OK ' + [InputDriver]::Exec($l)) }
   catch {
     $ex = $_.Exception
     while ($ex.InnerException) { $ex = $ex.InnerException }
@@ -315,7 +316,7 @@ function exec(cmd: string, ...args: (string | number)[]): Promise<string> {
     if (!isWin && !isMac) return linuxExec(cmd, args)
     // 没有权限时 CGEventPost 会被系统静默丢弃，所以先检查；参数 true 会让系统弹出授权引导
     if (isMac && cmd !== 'cursor' && !systemPreferences.isTrustedAccessibilityClient(true))
-      throw new Error('没有辅助功能权限，无法控制鼠标键盘：请在 系统设置 → 隐私与安全性 → 辅助功能 中允许 Panda Agent CC，然后重试')
+      throw new Error('没有辅助功能权限，无法控制鼠标键盘：请在 系统设置 → 隐私与安全性 → 辅助功能 中允许 ' + APP_NAME + '，然后重试')
     await start()
     return new Promise<string>((resolve, reject) => {
       waiters.push((line) => (line.startsWith('OK') ? resolve(line.slice(3)) : reject(new Error(line.replace(/^ERR\s*/, '')))))
@@ -366,7 +367,7 @@ export async function captureScreen() {
   const sources = await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: g.width, height: g.height } }).catch(() => [])
   // 未授权时 macOS 上 getSources 要么失败，要么只给出不含其他应用窗口的画面，所以要主动检查（上面的调用会让应用出现在授权列表里）
   if (isMac && systemPreferences.getMediaAccessStatus('screen') !== 'granted')
-    throw new Error('没有屏幕录制权限，无法截屏：请在 系统设置 → 隐私与安全性 → 录屏与系统录音 中允许 Panda Agent CC，然后重启应用')
+    throw new Error('没有屏幕录制权限，无法截屏：请在 系统设置 → 隐私与安全性 → 录屏与系统录音 中允许 ' + APP_NAME + '，然后重启应用')
   const src = sources.find((s) => s.display_id === String(g.display.id)) ?? sources[0]
   if (!src || src.thumbnail.isEmpty()) throw new Error('屏幕截图失败')
   let img = src.thumbnail

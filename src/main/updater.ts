@@ -3,7 +3,7 @@ import { autoUpdater } from 'electron-updater'
 import { isMac } from './platform'
 import { confirmQuit } from './tray'
 
-const RELEASES_URL = 'https://github.com/aaabigfish/Panda-Agent-CC/releases/latest'
+const RELEASES_URL = 'https://github.com/aaabigfish/PureClaude/releases/latest'
 
 let busy = false
 

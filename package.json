@@ -1,11 +1,11 @@
 {
-  "name": "panda-agent-cc",
-  "productName": "Panda Agent CC",
-  "version": "0.2.1",
-  "description": "Personal AI agent desktop app",
+  "name": "pureclaude",
+  "productName": "PureClaude",
+  "version": "0.3.0",
+  "description": "AI agent desktop app",
   "main": "./out/main/index.js",
   "author": "me",
-  "homepage": "https://github.com/aaabigfish/Panda-Agent-CC",
+  "homepage": "https://github.com/aaabigfish/PureClaude",
   "private": true,
   "scripts": {
     "dev": "electron-vite dev",

@@ -1,19 +1,24 @@
-appId: com.panda.agentcc
-productName: Panda Agent CC
+appId: com.pureclaude.app
+productName: PureClaude
 directories:
   buildResources: build
 files:
   - '!**/.vscode/*'
   - '!src/*'
+  # 缓存、旧安装包和开发文档不进安装包
+  - '!{dist,.cache,.screenshots}/**/*'
+  - '!{AGENTS,HANDOFF}.md'
   - '!electron.vite.config.*'
   - '!{.npmrc,tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
 win:
-  executableName: panda-agent-cc
+  executableName: pureclaude
   target: nsis
 nsis:
+  # 沿用改名前（appId com.panda.agentcc）的安装标识，旧版才能原地升级，而不是并排装出两个应用
+  guid: 2ba55720-bcd5-5570-bc56-b46697fb808b
   oneClick: false
   allowToChangeInstallationDirectory: true
-  shortcutName: Panda Agent CC
+  shortcutName: PureClaude
 mac:
   category: public.app-category.developer-tools
   # zip 供 latest-mac.yml（检查更新）使用，dmg 用于安装
@@ -21,7 +26,7 @@ mac:
     - dmg
     - zip
 linux:
-  executableName: panda-agent-cc
+  executableName: pureclaude
   category: Development
   maintainer: aaabigfish
   target:
@@ -31,5 +36,5 @@ npmRebuild: false
 publish:
   provider: github
   owner: aaabigfish
-  repo: Panda-Agent-CC
+  repo: PureClaude
   releaseType: release

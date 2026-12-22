@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
 import type { AppInfo } from '@shared/types'
 
-const REPO = 'https://github.com/aaabigfish/Panda-Agent-CC'
+import { APP_NAME } from '@shared/brand'
+import logo from './assets/logo.svg'
+
+const REPO = 'https://github.com/aaabigfish/PureClaude'
 
 interface Props {
   onSettings: () => void
@@ -39,8 +42,8 @@ export default function MenuBar({ onSettings, onAbout, onMenuOpen }: Props) {
 
   return (
     <div className={`drag h-10 shrink-0 flex items-center gap-1 ${inset} bg-panel border-b border-line`}>
-      <span className="w-6 h-6 mr-1.5 rounded-md bg-accent text-white text-[10px] font-bold flex items-center justify-center">PA</span>
-      <span className="font-serif text-[15px] tracking-tight mr-3">Panda Agent</span>
+      <img src={logo} alt="" className="w-5 h-5 mr-1.5" draggable={false} />
+      <span className="font-serif text-[15px] tracking-tight mr-3">{APP_NAME}</span>
       <button className={item} onClick={onSettings}>
         设置
       </button>
@@ -90,9 +93,10 @@ export function AboutDialog({ onClose }: { onClose: () => void }) {
     <div className="fixed inset-0 bg-black/50 backdrop-blur-[2px] flex items-center justify-center z-50" onMouseDown={onClose}>
       <div className="bg-bg border border-line rounded-2xl w-[440px] shadow-2xl" onMouseDown={(e) => e.stopPropagation()}>
         <div className="px-6 pt-6 pb-4 flex flex-col items-center text-center">
-          <span className="w-14 h-14 rounded-2xl bg-accent text-white text-lg font-bold flex items-center justify-center">PA</span>
-          <div className="mt-3 font-serif text-xl">{info?.name ?? 'Panda Agent CC'}</div>
-          <div className="mt-1 text-[13px] text-mute">个人桌面 AI Agent：对话、本地文件、内置浏览器、Computer Use、MCP、SSH</div>
+          <img src={logo} alt="" className="w-16 h-16" draggable={false} />
+          <div className="mt-3 font-serif text-xl">{info?.name ?? APP_NAME}</div>
+          <div className="mt-1 text-[13px] text-mute">桌面 AI Agent：对话、本地文件、内置浏览器、Computer Use、MCP、SSH</div>
+          <div className="mt-1 text-[11px] text-mute">独立开发的第三方应用，与 Anthropic 无关联，非 Claude 官方产品</div>
         </div>
         <div className="px-6 pb-4 space-y-1.5 text-[13px]">
           {rows.map(([k, v]) => (

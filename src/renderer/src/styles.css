@@ -1,6 +1,6 @@
 @import 'tailwindcss';
 
-/* 对齐 Claude Desktop 暗色主题：暖灰底 + Claude 橙 */
+/* 暗色主题：暖灰底 + 图标里的紫色 */
 @theme {
   --color-bg: #262624;
   --color-panel: #1f1e1d;
@@ -10,8 +10,8 @@
   --color-fg: #f5f4ef;
   --color-sub: #c2c0b6;
   --color-mute: #9c9a92;
-  --color-accent: #d97757;
-  --color-accent-hover: #c6613f;
+  --color-accent: #9b6dff;
+  --color-accent-hover: #8552f0;
   --color-success: #8fb573;
   --color-danger: #e5736a;
   --color-warning: #e0b45a;
@@ -19,13 +19,13 @@
   --color-bubble: #141413;
   --color-scroll: #4a4945;
   --color-scroll-hover: #5a5954;
-  --color-inline-code: #e8a68c;
+  --color-inline-code: #c4adff;
   --color-inline-code-bg: rgba(255, 255, 255, 0.07);
   --color-th: rgba(255, 255, 255, 0.04);
   --font-serif: 'Tiempos Text', Georgia, 'Source Han Serif SC', 'Noto Serif SC', 'Microsoft YaHei UI', 'Microsoft YaHei', serif;
 }
 
-/* 浅色主题：对齐 Claude App 的米白配色 */
+/* 浅色主题：米白配色 */
 [data-theme='light'] {
   --color-bg: #faf9f5;
   --color-panel: #f0eee6;
@@ -35,7 +35,8 @@
   --color-fg: #141413;
   --color-sub: #3d3d3a;
   --color-mute: #73726c;
-  --color-accent-hover: #c6613f;
+  --color-accent: #7c3aed;
+  --color-accent-hover: #6d28d9;
   --color-success: #5a8a3c;
   --color-danger: #c4463b;
   --color-warning: #b07d1a;
@@ -43,7 +44,7 @@
   --color-bubble: #f0eee6;
   --color-scroll: #d1cec3;
   --color-scroll-hover: #b8b5aa;
-  --color-inline-code: #b3492a;
+  --color-inline-code: #6d28d9;
   --color-inline-code-bg: rgba(0, 0, 0, 0.05);
   --color-th: rgba(0, 0, 0, 0.03);
   color-scheme: light;
@@ -130,7 +131,7 @@ body,
 }
 
 ::selection {
-  background: rgba(217, 119, 87, 0.35);
+  background: rgba(155, 109, 255, 0.35);
 }
 
 ::-webkit-scrollbar {
@@ -174,7 +175,7 @@ body,
 }
 .input:focus {
   border-color: var(--color-accent);
-  box-shadow: 0 0 0 3px rgba(217, 119, 87, 0.15);
+  box-shadow: 0 0 0 3px rgba(155, 109, 255, 0.15);
 }
 .btn {
   padding: 6px 14px;

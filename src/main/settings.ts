@@ -1,9 +1,10 @@
 import { app, safeStorage } from 'electron'
 import { promises as fs } from 'fs'
 import { join } from 'path'
+import { APP_NAME, OLD_APP_NAME } from '@shared/brand'
 import type { Settings } from '@shared/types'
 
-const DEFAULT_SYSTEM_PROMPT = `你是 Panda Agent CC，一名资深软件工程师助手。
+const DEFAULT_SYSTEM_PROMPT = `你是 ${APP_NAME}，一名资深软件工程师助手。
 你可以使用工具读写本地文件、执行本地命令、通过 SSH 操作云服务器、操作内置浏览器、操作本机桌面（截屏/鼠标/键盘），以及调用用户配置的 MCP 工具。
 规则：
 - 动手前先用工具查看现状（列目录、读文件），不要臆测文件内容。
@@ -62,6 +63,8 @@ export async function getSettings(): Promise<Settings> {
     cache = { ...defaults, ...raw }
     // 旧版默认提示词写死了"使用中文"，语言改由「回复语言」设置控制
     cache.systemPrompt = cache.systemPrompt.replace(/回答简洁，使用中文。?/, '回答简洁。')
+    // 默认提示词里的旧应用名
+    cache.systemPrompt = cache.systemPrompt.replace(`你是 ${OLD_APP_NAME}，`, `你是 ${APP_NAME}，`)
     // 旧默认值 8192 太小，大文件重写会被截断；超过模型上限时会自动降级，所以放心调大
     if (cache.maxTokens === 8192) cache.maxTokens = defaults.maxTokens
   } catch {
