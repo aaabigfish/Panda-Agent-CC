@@ -405,9 +405,11 @@ export default function Chat({ settings, project, onEditProject, onSettingsChang
           {streaming && <Markdown text={streaming} />}
           {running && !streaming && !thinking && !ask && (
             <div className="flex items-center gap-2 text-mute text-[13px]">
-              <span className="text-accent text-lg animate-spin [animation-duration:2.5s]">✻</span>
-              {status || '思考中…'}
-              <span className="tabular-nums">· 已运行 {fmtDur(runElapsed)}</span>
+              <span className="shrink-0 text-accent text-lg animate-spin [animation-duration:2.5s]">✻</span>
+              <span className="min-w-0 truncate" title={status || undefined}>
+                {status || '思考中…'}
+              </span>
+              <span className="shrink-0 whitespace-nowrap tabular-nums">· 已运行 {fmtDur(runElapsed)}</span>
             </div>
           )}
           {error && <div className="rounded-xl border border-danger/40 bg-danger/10 text-danger px-4 py-2.5 whitespace-pre-wrap text-[13px]">{error}</div>}

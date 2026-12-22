@@ -367,7 +367,9 @@ export async function runAgent(
           }
           // 状态行说明正在做什么（content 是整段文件内容，不放进去）
           const { content: _, ...shown } = tc.args ?? {}
-          emit({ type: 'status', text: `正在执行 ${tc.name} ${JSON.stringify(shown).slice(0, 120)}` })
+          // 命令类工具只显示命令本身；其他参数显示 JSON，路径里转义的双反斜杠还原成单个
+          const detail = typeof shown.command === 'string' ? shown.command : JSON.stringify(shown).replaceAll('\\\\', '\\')
+          emit({ type: 'status', text: `正在执行 ${tc.name} ${detail.slice(0, 120)}` })
           const out = await tool.run(tc.args, { settings, signal: ac.signal, convId })
           if (typeof out === 'string') content = out
           else ({ content, images } = out)
