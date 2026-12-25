@@ -190,10 +190,10 @@ panda-agent-cc/
   - 文本/代码：按扩展名白名单或 `text/*` 判断，≤1MB；含 `\0` 的文件视为二进制并拒绝。
 - 发给 LLM 的格式：
   - 文本附件拼成 `<file name="...">内容</file>`，放进用户消息正文。
-  - Anthropic：图片用 `image` block，PDF 用 `document` block。
-  - OpenAI：图片用 `image_url`（data URL），PDF 用 `{type:'file'}`（需要模型支持）。
+  - 图片：Anthropic 用 `image` block，OpenAI 用 `image_url`（data URL）。
+  - PDF：上传时用 pdfjs-dist 提取文字层存到 `Attachment.text`（`pdf.ts`，按需加载；平均每页不足 20 字的视为扫描件，不带 `text`）。只有官方接口（baseURL 为空或域名是 anthropic.com / openai.com，见 `supportsNativePdf`）才发原生文件块（`document` / `{type:'file'}`）；第三方中转和兼容接口多数不认识文件块、只能看到文件名，所以改发提取出的文字。扫描件仍发原生文件块。
   - 消息里没有二进制附件时，content 仍是纯字符串，以兼容 DeepSeek 等模型。
-- 不支持视觉的模型（例如 DeepSeek）收到图片或 PDF 会报错。
+- 不支持视觉的模型（例如 DeepSeek）收到图片或扫描件 PDF 会报错。
 - 主窗口的 `will-navigate` 会拦截 `file:` 跳转，避免把文件拖到非聊天区域时整页被替换。
 
 ### 项目（Project）

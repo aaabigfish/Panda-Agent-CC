@@ -95,7 +95,13 @@ function keepRecentImages(messages: ChatMessage[]): ChatMessage[] {
 function estimate(m: ChatMessage): number {
   let chars = m.content.length
   let media = 0
-  if (m.role === 'user') for (const a of m.attachments ?? []) a.kind === 'text' ? (chars += a.data.length) : (media += a.kind === 'pdf' ? a.data.length / 400 : 1600)
+  if (m.role === 'user')
+    for (const a of m.attachments ?? []) {
+      // 粗估：有文字层的 PDF 一律按文本算（官方接口实际发原生文件，下次调用后会被真实用量覆盖）
+      const text = a.kind === 'text' ? a.data : a.text
+      if (text !== undefined) chars += text.length
+      else media += a.kind === 'pdf' ? a.data.length / 400 : 1600
+    }
   if (m.role === 'assistant') chars += JSON.stringify(m.toolCalls ?? []).length
   if (m.role === 'tool') media += (m.images?.length ?? 0) * 1600
   return Math.ceil(chars / 2) + media
