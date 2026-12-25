@@ -3,6 +3,7 @@
 
 import { getDocument, GlobalWorkerOptions } from 'pdfjs-dist'
 import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
+import { restoreGlyphs } from './glyphs'
 
 GlobalWorkerOptions.workerSrc = workerUrl
 
@@ -42,8 +43,8 @@ class CMapReader {
 export async function extractPdf(buf: ArrayBuffer): Promise<string> {
   // pdf.js 会把缓冲区转移给 worker，调用后 buf 不能再用
   const task = getDocument({ data: new Uint8Array(buf), CMapReaderFactory: CMapReader, useSystemFonts: true, verbosity: 0 })
-  const pdf = await task.promise
   try {
+    const pdf = await task.promise
     const out: string[] = []
     let total = 0
     let pages = 0
@@ -58,9 +59,7 @@ export async function extractPdf(buf: ArrayBuffer): Promise<string> {
         if (item.hasEOL) text += '\n'
       }
       page.cleanup()
-      // 部分 PDF 会把常用字写成部首区码位（⼀ ⻓）或连字（ﬁ），还原成普通字符
-      text = text
-        .replace(/[\u2e80-\u2fdf\ufb00-\ufb06]/g, (c) => c.normalize('NFKC'))
+      text = restoreGlyphs(text)
         .replace(/[ \t]+\n/g, '\n')
         .trim()
       if (text) {
@@ -70,8 +69,11 @@ export async function extractPdf(buf: ArrayBuffer): Promise<string> {
     }
     if (total < pages * MIN_CHARS_PER_PAGE) return ''
     const text = out.join('\n\n')
-    return text.length > MAX_CHARS ? `${text.slice(0, MAX_CHARS)}\n\n…（内容过长，已截断）` : text
+    if (text.length <= MAX_CHARS) return text
+    // 不把代理对（emoji 等）切成两半：落单的半个字符发给模型接口会被当成非法 JSON 拒绝
+    return `${text.slice(0, MAX_CHARS).replace(/[\ud800-\udbff]$/, '')}\n\n…（内容过长，已截断）`
   } finally {
+    // 加载失败（带密码、文件损坏）时也要销毁，否则这次的 worker 线程和它占的内存会一直留着
     await task.destroy()
   }
 }

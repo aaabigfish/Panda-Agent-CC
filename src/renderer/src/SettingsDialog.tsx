@@ -264,6 +264,17 @@ export default function SettingsDialog({ settings, onSave, onClose }: Props) {
                         onChange={(e) => setProvider(i, { apiKey: e.target.value.trim() })}
                       />
                     </Field>
+                    <Field label="PDF 附件">
+                      <select
+                        className="input"
+                        value={p.pdf ?? ''}
+                        onChange={(e) => setProvider(i, { pdf: (e.target.value || undefined) as ProviderConfig['pdf'] })}
+                      >
+                        <option value="">自动：官方接口发原文件，其他接口发提取出的文字</option>
+                        <option value="native">发原文件（接口支持 PDF 时选这个，图表和扫描页模型也能看到）</option>
+                        <option value="text">只发提取出的文字</option>
+                      </select>
+                    </Field>
                     <div>
                       <div className="text-xs text-mute mb-1">模型</div>
                       <ModelPicker provider={p} onChange={(models) => setProvider(i, { models })} />

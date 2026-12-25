@@ -156,10 +156,12 @@ function splitAttachments(m: Extract<ChatMessage, { role: 'user' }>, nativePdf: 
 }
 
 /**
- * 只有官方接口确定支持 PDF 文件块。第三方中转 / 兼容接口多数不认识它，而且不报错、只让模型看到文件名，
- * 所以没法像 noThinking 那样从报错里学，只能按域名判断。
+ * PDF 以原生文件块发送，还是发提取出的文字。服务商设置里可以指定；没指定时按域名判断：
+ * 只有官方接口确定支持文件块，第三方中转 / 兼容接口多数不认识它，而且不报错、只让模型看到文件名，
+ * 所以没法像 noThinking 那样从报错里学。
  */
 function supportsNativePdf(provider: ProviderConfig) {
+  if (provider.pdf) return provider.pdf === 'native'
   if (!provider.baseURL) return true
   const official = provider.type === 'anthropic' ? 'anthropic.com' : 'openai.com'
   try {

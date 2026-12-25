@@ -7,6 +7,8 @@ export interface ProviderConfig {
   baseURL?: string
   apiKey: string
   models: string[]
+  /** PDF 附件怎么发给这个接口：native 发原文件，text 发提取出的文字；不填则按域名判断（官方接口发原文件） */
+  pdf?: 'native' | 'text'
 }
 
 export interface SshHost {

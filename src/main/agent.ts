@@ -10,7 +10,7 @@ import { OS_NAME, SHELL_NAME } from './platform'
 import { getSettings } from './settings'
 import { deleteConversation, getConversation, getProject, saveConversation } from './store'
 import { findTool, getTools, isMemoryTool, permissionOf } from './tools'
-import { truncate } from './tools/types'
+import { cutHead, truncate } from './tools/types'
 import { notifyIfHidden, refreshTray } from './tray'
 
 interface Run {
@@ -130,7 +130,7 @@ function toSend(conv: Conversation): ChatMessage[] {
   return keepRecentImages(sanitize(msgs))
 }
 
-const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…(省略 ${s.length - n} 字符)` : s)
+const clip = (s: string, n: number) => (s.length > n ? `${cutHead(s, n)}…(省略 ${s.length - n} 字符)` : s)
 
 function transcript(messages: ChatMessage[], maxResult: number): string {
   return messages
@@ -176,7 +176,8 @@ async function compactConversation(conv: Conversation, req: Omit<LLMRequest, 'sy
     // 最后一段本身就很大：至少保留最后一个非 tool 消息起的内容
     for (let i = conv.messages.length - 1; i > from; i--) if (conv.messages[i].role !== 'tool') { cut = i; break }
   }
-  if (cut <= from) return false
+  // 压缩点之后只有一条消息时没有可以保留的内容：不压缩。否则刚发来的这条会整条换成摘要，模型根本看不到它带的附件
+  if (cut <= from || cut >= conv.messages.length) return false
   const prev = conv.compact ? `【更早对话的摘要】\n${conv.compact.summary}\n\n` : ''
   const summarize = (maxResult: number) =>
     callLLM({
