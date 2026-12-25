@@ -186,6 +186,7 @@ panda-agent-cc/
 - `Attachment { name, kind: 'image'|'pdf'|'text', mediaType, data, size }`，保存在 user 消息的 `attachments` 中，会随会话 JSON 持久化。
 - 分类与限制：
   - 图片：png/jpg/gif/webp/bmp。长边 >2048 或体积 >3.5MB 时用 canvas 缩放并转 JPEG。
+  - Office：docx / xlsx / pptx（含 docm、xlsm 等变体）和 odt / ods / odp，≤30MB。`office.ts` 在渲染进程里解 zip（`DecompressionStream`）+ `DOMParser` 提取文本，结果作为 `kind: 'text'` 附件，超过 100 万字符截断。xlsx 按工作表输出制表符分隔的行，日期序列号会还原成日期；pptx 按演示顺序输出并带演讲者备注。旧版 .doc / .xls / .ppt 读不了，会提示另存。
   - PDF：≤20MB，以 base64 存储。
   - 文本/代码：按扩展名白名单或 `text/*` 判断，≤1MB；含 `\0` 的文件视为二进制并拒绝。
 - 发给 LLM 的格式：

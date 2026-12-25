@@ -22,6 +22,10 @@ const MAX_PDF = 20 * 1024 * 1024
 const MAX_IMAGE_RAW = 20 * 1024 * 1024
 const IMAGE_MAX_SIDE = 2048
 const IMAGE_MAX_BYTES = 3.5 * 1024 * 1024
+const MAX_OFFICE = 30 * 1024 * 1024
+const OFFICE_EXT = /^(doc[xm]|dot[xm]|xls[xm]|xlt[xm]|ppt[xm]|ppsx|potx|od[tsp])$/
+/** 旧版二进制 Office 格式：读不了，提示用户另存 */
+const LEGACY_OFFICE: Record<string, string> = { doc: 'docx', xls: 'xlsx', ppt: 'pptx', wps: 'docx', et: 'xlsx', dps: 'pptx' }
 
 const ext = (name: string) => {
   const i = name.lastIndexOf('.')
@@ -37,6 +41,19 @@ const toBase64 = (buf: ArrayBuffer) => {
 
 export const fmtSize = (n: number) =>
   n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`
+
+/** Word / Excel / PPT：提取出文本，按文本附件发送。解析模块按需加载 */
+async function readOffice(file: File): Promise<Attachment> {
+  if (file.size > MAX_OFFICE) throw new Error(`${file.name} 过大（文档上限 30MB）`)
+  const buf = await file.arrayBuffer()
+  const text = await import('./office')
+    .then((m) => m.extractOffice(buf))
+    .catch((err: Error) => {
+      throw new Error(`${file.name} 读取失败：${err.message}`)
+    })
+  if (!text.trim()) throw new Error(`${file.name} 里没有可读取的文字内容`)
+  return { name: file.name, kind: 'text', mediaType: file.type || 'application/octet-stream', data: text, size: file.size }
+}
 
 /** 过大/过高分辨率的图片缩放并转 JPEG，其余原样 */
 async function readImage(file: File, mediaType: string): Promise<Attachment> {
@@ -65,6 +82,8 @@ export async function readAttachment(file: File): Promise<Attachment> {
     if (file.size > MAX_IMAGE_RAW) throw new Error(`${file.name} 过大（上限 20MB）`)
     return readImage(file, imgType ?? file.type)
   }
+  if (OFFICE_EXT.test(e)) return readOffice(file)
+  if (e in LEGACY_OFFICE) throw new Error(`${file.name} 是旧版 Office 格式，请另存为 .${LEGACY_OFFICE[e]} 后再上传`)
   if (e === 'pdf' || file.type === 'application/pdf') {
     if (file.size > MAX_PDF) throw new Error(`${file.name} 过大（PDF 上限 20MB）`)
     return { name: file.name, kind: 'pdf', mediaType: 'application/pdf', data: toBase64(await file.arrayBuffer()), size: file.size }
