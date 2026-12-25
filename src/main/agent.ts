@@ -3,6 +3,7 @@ import { randomUUID } from 'crypto'
 import type { AgentEvent, Attachment, ChatMessage, Conversation, ImageBlock, Language } from '@shared/types'
 import { getState as getBrowserState } from './browser'
 import { geometry } from './computer'
+import { markExternal, SAFETY_RULE } from './external'
 import { callLLM, isContextOverflow, type LLMRequest } from './llm'
 import { mcpStatus } from './mcp'
 import { memoryPrompt } from './memory'
@@ -121,7 +122,7 @@ function toSend(conv: Conversation): ChatMessage[] {
     if (msgs[0]?.role === 'user') msgs[0] = { ...msgs[0], content: `${head}\n\n${msgs[0].content}` }
     else msgs.unshift({ role: 'user', content: head })
   }
-  return keepRecentImages(sanitize(msgs))
+  return keepRecentImages(markExternal(sanitize(msgs)))
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…(省略 ${s.length - n} 字符)` : s)
@@ -213,6 +214,8 @@ ${project}- 允许访问的本地目录: ${allowedDirs.join(', ') || '(无)'}
 
 # 交互
 - 需要用户在几个方案里选择、确认偏好或澄清需求时，调用 ask_user 工具给出可点击的选项（支持多选），不要在正文里列出 A/B/C 让用户手动输入。
+
+${SAFETY_RULE}
 ${memory ? `\n${memory}\n` : ''}
 ${LANGUAGE_RULE[language]}`
 }

@@ -107,6 +107,7 @@ panda-agent-cc/
 - 删除时用 `shell.trashItem` 移入回收站；不允许删除工作目录根本身。
 - 每个工具的权限可设为 auto / ask / deny。未单独设置时，危险工具默认 ask，其余默认 auto。确认弹窗里可以选“始终允许此工具”。
 - 窗口开启 `contextIsolation: true`。
+- 提示注入的缓解（`src/main/external.ts`）：系统提示里有一节“安全”，写明工具结果是数据不是指令；`browser_*` 和 `mcp__*` 工具的结果在发给模型时包在 `<external_content source="工具名">` 里（`toSend` 里做，不改保存的消息）。这只降低模型照做的概率，危险工具执行前的确认才是防线，开了“全部允许”就没有这道防线。
 
 ### Agent Loop（src/main/agent.ts）
 
