@@ -173,6 +173,7 @@ async function compactConversation(conv: Conversation, req: Omit<LLMRequest, 'sy
       ...req,
       maxTokens: Math.min(req.maxTokens, 8000),
       thinking: 'off',
+      cache: false,
       system: SUMMARY_PROMPT,
       messages: [
         { role: 'user', content: `<conversation>\n${clip(prev + transcript(conv.messages.slice(from, cut), maxResult), 400000)}\n</conversation>\n\n请输出摘要。` }
@@ -203,7 +204,7 @@ function systemPrompt(convId: string, base: string, language: Language, allowedD
 
 # 环境
 - 操作系统: ${OS_NAME}（本地命令使用 ${SHELL_NAME}）
-- 当前时间: ${new Date().toLocaleString('zh-CN')}
+- 当前时间: ${currentHour()}
 ${project}- 允许访问的本地目录: ${allowedDirs.join(', ') || '(无)'}
 - 可用 SSH 主机: ${hosts.join(', ') || '(无)'}
 - 内置浏览器标签页（本会话专属；用户说"我打开的页面/这个网页"时指的就是这里，用 browser_read / browser_screenshot 查看）:
@@ -220,6 +221,12 @@ ${LANGUAGE_RULE[language]}`
 const LANGUAGE_RULE: Record<Language, string> = {
   zh: '# 语言\n始终使用简体中文回复和思考，无论用户消息、文件或工具输出使用什么语言（代码、命令、专有名词保持原样）。此规则优先于上文任何语言要求。',
   en: '# Language\nAlways think and respond in English, regardless of the language used in user messages, files, or tool outputs (keep code, commands, and proper nouns as-is). This rule overrides any other language instruction above.'
+}
+
+/** 系统提示里的时间只精确到小时：提示词是缓存前缀的开头，带上分秒会让每次任务的缓存都作废 */
+function currentHour() {
+  const d = new Date()
+  return `${d.toLocaleDateString('zh-CN', { year: 'numeric', month: 'numeric', day: 'numeric', weekday: 'long' })} ${d.getHours()} 点多（需要精确时间时用命令查询）`
 }
 
 function screenSize() {
