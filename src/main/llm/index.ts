@@ -3,6 +3,7 @@ import OpenAI from 'openai'
 import { net } from 'electron'
 import type { Attachment, ChatMessage, ImageBlock, ProviderConfig, ThinkingBlock, ThinkingEffort, ToolCall, Usage } from '@shared/types'
 import type { ToolDef } from '../tools/types'
+import { wellFormed } from './wellFormed'
 
 // 用 Chromium 网络栈发请求，自动走系统代理（Node 自带的 fetch 不读系统代理）。
 // Chromium 不允许手动设置 content-length 等头，否则报 ERR_INVALID_ARGUMENT，需剔除。
@@ -93,6 +94,8 @@ function sleep(ms: number, signal: AbortSignal) {
 
 export async function callLLM(req: LLMRequest): Promise<LLMResult> {
   if (!req.provider.apiKey) throw new Error(`Provider "${req.provider.name}" 未配置 API Key，请在设置中填写`)
+  // 请求里不能有半个字符，否则整个请求会被接口拒绝（见 wellFormed）
+  req = { ...req, system: wellFormed(req.system), messages: wellFormed(req.messages), tools: wellFormed(req.tools) }
   const key = `${req.provider.id}::${req.model}`
   // 思考相关报错的降级：0 正常；1 不回传历史思考内容；2 本次关闭思考
   let fallback = 0

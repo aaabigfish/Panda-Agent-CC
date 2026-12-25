@@ -69,9 +69,7 @@ export async function extractPdf(buf: ArrayBuffer): Promise<string> {
     }
     if (total < pages * MIN_CHARS_PER_PAGE) return ''
     const text = out.join('\n\n')
-    if (text.length <= MAX_CHARS) return text
-    // 不把代理对（emoji 等）切成两半：落单的半个字符发给模型接口会被当成非法 JSON 拒绝
-    return `${text.slice(0, MAX_CHARS).replace(/[\ud800-\udbff]$/, '')}\n\n…（内容过长，已截断）`
+    return text.length > MAX_CHARS ? `${text.slice(0, MAX_CHARS)}\n\n…（内容过长，已截断）` : text
   } finally {
     // 加载失败（带密码、文件损坏）时也要销毁，否则这次的 worker 线程和它占的内存会一直留着
     await task.destroy()

@@ -272,7 +272,7 @@ export default function SettingsDialog({ settings, onSave, onClose }: Props) {
                       >
                         <option value="">自动：官方接口发原文件，其他接口发提取出的文字</option>
                         <option value="native">发原文件（接口支持 PDF 时选这个，图表和扫描页模型也能看到）</option>
-                        <option value="text">只发提取出的文字</option>
+                        <option value="text">发提取出的文字（扫描件没有文字，仍发原文件）</option>
                       </select>
                     </Field>
                     <div>

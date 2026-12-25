@@ -10,7 +10,7 @@ import { OS_NAME, SHELL_NAME } from './platform'
 import { getSettings } from './settings'
 import { deleteConversation, getConversation, getProject, saveConversation } from './store'
 import { findTool, getTools, isMemoryTool, permissionOf } from './tools'
-import { cutHead, truncate } from './tools/types'
+import { truncate } from './tools/types'
 import { notifyIfHidden, refreshTray } from './tray'
 
 interface Run {
@@ -91,6 +91,9 @@ function keepRecentImages(messages: ChatMessage[]): ChatMessage[] {
 // 上下文超过 settings.contextLimit 时，把较早的消息交给 LLM 总结成摘要；
 // 之后只发送「摘要 + 最近的消息」。界面上仍完整显示全部历史。
 
+/** 附件里的文字：文本附件的内容，或 PDF 提取出的文字层；图片、扫描件没有 */
+const attachmentText = (a: Attachment) => (a.kind === 'text' ? a.data : a.text)
+
 /** 粗略估算 token（中文约 1 字 1 token，英文约 4 字符 1 token，取折中） */
 function estimate(m: ChatMessage): number {
   let chars = m.content.length
@@ -98,7 +101,7 @@ function estimate(m: ChatMessage): number {
   if (m.role === 'user')
     for (const a of m.attachments ?? []) {
       // 粗估：有文字层的 PDF 一律按文本算（官方接口实际发原生文件，下次调用后会被真实用量覆盖）
-      const text = a.kind === 'text' ? a.data : a.text
+      const text = attachmentText(a)
       if (text !== undefined) chars += text.length
       else media += a.kind === 'pdf' ? a.data.length / 400 : 1600
     }
@@ -130,7 +133,7 @@ function toSend(conv: Conversation): ChatMessage[] {
   return keepRecentImages(sanitize(msgs))
 }
 
-const clip = (s: string, n: number) => (s.length > n ? `${cutHead(s, n)}…(省略 ${s.length - n} 字符)` : s)
+const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…(省略 ${s.length - n} 字符)` : s)
 
 function transcript(messages: ChatMessage[], maxResult: number): string {
   return messages
@@ -138,7 +141,7 @@ function transcript(messages: ChatMessage[], maxResult: number): string {
       if (m.role === 'user') {
         // 附件的正文也要交给摘要模型：压缩之后原文不再发送，只留文件名的话模型就读不到内容了
         const files = (m.attachments ?? []).map((a) => {
-          const text = a.kind === 'text' ? a.data : a.text
+          const text = attachmentText(a)
           return text === undefined ? `(附件: ${a.name})` : `<file name="${a.name}">\n${truncate(text, maxResult)}\n</file>`
         })
         return `【用户】${[...files, m.content].filter(Boolean).join('\n')}`
@@ -176,8 +179,8 @@ async function compactConversation(conv: Conversation, req: Omit<LLMRequest, 'sy
     // 最后一段本身就很大：至少保留最后一个非 tool 消息起的内容
     for (let i = conv.messages.length - 1; i > from; i--) if (conv.messages[i].role !== 'tool') { cut = i; break }
   }
-  // 压缩点之后只有一条消息时没有可以保留的内容：不压缩。否则刚发来的这条会整条换成摘要，模型根本看不到它带的附件
-  if (cut <= from || cut >= conv.messages.length) return false
+  // 找不到可以留下的消息（压缩点之后只有一条）：不压缩。否则刚发来的这条会整条换成摘要，模型根本看不到它带的附件
+  if (cut === conv.messages.length) return false
   const prev = conv.compact ? `【更早对话的摘要】\n${conv.compact.summary}\n\n` : ''
   const summarize = (maxResult: number) =>
     callLLM({

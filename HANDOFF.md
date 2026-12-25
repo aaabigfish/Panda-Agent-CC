@@ -124,6 +124,7 @@ panda-agent-cc/
 - OpenAI：流式返回的 tool_calls 按 index 累积参数；参数 JSON 解析失败时，原文放进 `_invalid_json`。
 - 输出达到 `max_tokens` 被截断时（Anthropic `stop_reason: max_tokens` / OpenAI `finish_reason: length`），`LLMResult.truncated` 为 true，agent 不执行最后一个工具调用，而是把“参数不完整”作为工具结果回给模型。原因：Anthropic SDK 会把半截 JSON 容错解析成缺字段或数字变短的对象。
 - Token 用量：每次 LLM 调用的 usage 存在对应 assistant 消息的 `usage` 字段（OpenAI 需 `stream_options.include_usage`）；Chat.tsx 按“用户消息到下一条用户消息”汇总为一次任务，在任务末尾显示。
+- 发请求前，`callLLM` 用 `wellFormed()` 把 system、消息、工具定义里落单的半个代理对（按长度截断时切开的 emoji）换成 �。含半个字符的请求会被接口当成非法 JSON 拒绝，而且消息留在历史里之后每次都失败，所以统一在出口处理。
 
 ### 工具细节
 
