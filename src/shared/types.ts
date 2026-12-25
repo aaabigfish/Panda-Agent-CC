@@ -62,6 +62,8 @@ export interface Settings {
   allowedDirs: string[]
   sshHosts: SshHost[]
   toolPermissions: Record<string, PermissionMode>
+  /** shell_exec 设为"询问"时，以这些前缀开头的简单命令直接执行（见 shared/commands.ts） */
+  allowedCommands?: string[]
   /** 为 true 时"询问"类工具也直接执行（"禁止"仍生效） */
   autoApprove: boolean
   /** 项目会话自动读取和保存项目记忆 */
