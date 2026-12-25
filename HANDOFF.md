@@ -283,6 +283,13 @@ npm install
 - npm 对 `.npmrc` 里的镜像配置会报 “Unknown project config” 警告，可以忽略。
 - **移动目录后建议删掉 `node_modules` 和 `out` 再重新 `npm install`。**
 
+### 测试
+
+- `npm test` 跑 vitest（配置在 `vitest.config.ts`）。测试放在顶层 `tests/` 下，文件名 `*.test.ts`；这个目录不在 tsconfig 的 include 里，不参与 `npm run typecheck`。
+- 默认 Node 环境。需要 DOM（如 `DOMParser`）的测试文件在开头写 `// @vitest-environment jsdom`。
+- 依赖 Electron 的模块用 `vi.mock('electron', ...)` 替掉 `app.getPath` 等再导入。
+- CI（`.github/workflows/ci.yml`）在 PR 和 main 的推送上跑 `typecheck` 和 `test`，不下载 Electron 二进制。
+
 ### 发布新版本（手动检查更新）
 
 - 仓库地址：https://github.com/aaabigfish/PureClaude 。git 需要走代理推送：`git -c http.proxy=http://127.0.0.1:7890 push`。
