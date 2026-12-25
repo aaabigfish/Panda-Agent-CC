@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { AskRequest, Attachment, BgTask, ChatMessage, ConfirmRequest, ConversationMeta, ConversationPatch, Project, Settings } from '@shared/types'
-import Chat from './Chat'
+import Chat, { type QueuedInterjection } from './Chat'
 import ConfirmDialog, { type ConfirmAnswer } from './ConfirmDialog'
 import ContextMenu, { type MenuEntry } from './ContextMenu'
 import { PlusIcon, SearchIcon } from './icons'
@@ -29,7 +29,7 @@ export default function App() {
   const [running, setRunning] = useState<Set<string>>(new Set())
   const [error, setError] = useState('')
   // 已插话、还没交给模型的消息（按会话）
-  const [queued, setQueued] = useState<Record<string, string[]>>({})
+  const [queued, setQueued] = useState<Record<string, QueuedInterjection[]>>({})
   const [confirms, setConfirms] = useState<{ convId: string; req: ConfirmRequest }[]>([])
   const [asks, setAsks] = useState<{ convId: string; req: AskRequest }[]>([])
   const [showSettings, setShowSettings] = useState(false)
@@ -165,9 +165,10 @@ export default function App() {
 
   const send = async (text: string, attachments: Attachment[]) => {
     // 会话正在运行：插话，排队等当前这一步结束。恰好刚结束（返回 false）则照常发送
-    if (activeId && running.has(activeId) && (await window.api.interject(activeId, text, attachments))) {
+    const interjectionId = crypto.randomUUID()
+    if (activeId && running.has(activeId) && (await window.api.interject(activeId, interjectionId, text, attachments))) {
       const label = text || attachments.map((a) => a.name).join('、')
-      setQueued((q) => ({ ...q, [activeId]: [...(q[activeId] ?? []), label] }))
+      setQueued((q) => ({ ...q, [activeId]: [...(q[activeId] ?? []), { id: interjectionId, label }] }))
       return
     }
     let id = activeId
@@ -186,6 +187,11 @@ export default function App() {
     setRunning((r) => new Set(r).add(id!))
     await window.api.send(id, activeProjectId ?? undefined, text, attachments.length ? attachments : undefined)
     setTimeout(refreshConvs, 300)
+  }
+
+  const cancelQueued = async (id: string) => {
+    if (!activeId || !(await window.api.cancelInterjection(activeId, id))) return
+    setQueued((q) => ({ ...q, [activeId]: (q[activeId] ?? []).filter((x) => x.id !== id) }))
   }
 
   const saveProject = async (p: Project) => {
@@ -556,6 +562,7 @@ export default function App() {
         error={error}
         onSend={send}
         queued={(activeId && queued[activeId]) || []}
+        onCancelQueued={cancelQueued}
         onStop={() => activeId && window.api.stop(activeId)}
         browserOpen={browserOpen && panelTab === 'browser'}
         onToggleBrowser={() => togglePanel('browser')}

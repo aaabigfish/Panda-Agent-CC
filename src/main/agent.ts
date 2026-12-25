@@ -18,7 +18,7 @@ interface Run {
   /** 会话已被删除：这次运行不能再把会话文件写回去 */
   deleted: boolean
   /** 用户在运行途中插话的消息，等当前这一步结束后再交给模型 */
-  interjections: ChatMessage[]
+  interjections: { id: string; message: ChatMessage }[]
 }
 const runs = new Map<string, Run>()
 const pendingConfirms = new Map<string, (ok: boolean) => void>()
@@ -37,10 +37,19 @@ export function stopAllAgents() {
  * 会话没有在运行时返回 false，调用方应改为正常发送。
  * 已点停止、还在收尾的运行也照收：这时不能另起一次运行，消息会在收尾时写进对话，不会丢。
  */
-export function interject(convId: string, text: string, attachments?: Attachment[]): boolean {
+export function interject(convId: string, id: string, text: string, attachments?: Attachment[]): boolean {
   const run = runs.get(convId)
   if (!run) return false
-  run.interjections.push({ role: 'user', content: text, attachments: attachments?.length ? attachments : undefined, interjected: true })
+  run.interjections.push({ id, message: { role: 'user', content: text, attachments: attachments?.length ? attachments : undefined, interjected: true } })
+  return true
+}
+
+/** 撤回一条还在排队的插话；已经交给模型（或运行已结束）时返回 false */
+export function cancelInterjection(convId: string, id: string): boolean {
+  const queue = runs.get(convId)?.interjections
+  const i = queue?.findIndex((q) => q.id === id) ?? -1
+  if (i < 0) return false
+  queue!.splice(i, 1)
   return true
 }
 
@@ -297,7 +306,7 @@ export async function runAgent(
   /** 把排队的插话写进对话。只能在一步结束后调用：用户消息不能夹在工具调用和它的结果之间 */
   const takeInterjections = async () => {
     // 逐条取：写盘期间新到的插话也能在这一轮带上
-    while (run.interjections.length) await push(run.interjections.shift()!)
+    while (run.interjections.length) await push(run.interjections.shift()!.message)
   }
 
   let partial = ''

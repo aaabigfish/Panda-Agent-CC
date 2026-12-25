@@ -184,7 +184,7 @@ panda-agent-cc/
 
 - 会话运行期间输入框仍可发送：`App.tsx` 的 `send` 发现会话在运行就调 `agent:interject`，主进程把消息排进 `Run.interjections`。
 - `runAgent` 只在一步结束后取出排队的消息（`takeInterjections`）：用户消息不能夹在工具调用和它的结果之间。时机是每一步开头；模型说完但队列非空时接着回应而不结束（已到最大步数则照常提示）；结束、中断或出错时把没处理的写进对话，避免丢失。
-- 插话写入对话时带 `interjected: true`，界面在消息下方标“插话”。还没交给模型的插话显示在输入框上方（`App.tsx` 的 `queued`，按会话记录，收到对应的 `message` 事件后移除）。
+- 插话写入对话时带 `interjected: true`，界面在消息下方标“插话”。还没交给模型的插话显示在输入框上方（`App.tsx` 的 `queued`，按会话记录，收到对应的 `message` 事件后移除）。每条可以“撤回”（`agent:cancel-interjection`，按调用方生成的 id 从队列里删）；模型正在等 `ask_user` 的答复时，提示改为“回答上方的问题后才会交给模型”。
 - 运行中“停止”按钮一直在；输入了内容才出现发送（插话）按钮。
 - `agent:interject` 返回 false 表示会话刚好结束，渲染层改为正常发送。
 
