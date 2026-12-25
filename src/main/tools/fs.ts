@@ -2,6 +2,7 @@ import { shell } from 'electron'
 import { promises as fs } from 'fs'
 import { dirname, join, relative, resolve, sep } from 'path'
 import type { Settings } from '@shared/types'
+import { encodeFile, readTextFile } from './encoding'
 import { truncate, type ToolDef } from './types'
 
 const norm = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p)
@@ -75,7 +76,7 @@ export const fsTools: ToolDef[] = [
     },
     async run({ path, offset = 1, limit = 2000 }, { settings }) {
       const abs = checkPath(path, settings)
-      const lines = (await fs.readFile(abs, 'utf8')).split(/\r?\n/)
+      const lines = (await readTextFile(abs)).text.split(/\r?\n/)
       const start = Math.max(1, offset)
       const slice = lines.slice(start - 1, start - 1 + limit)
       const body = slice.map((l, i) => `${String(start + i).padStart(5)}| ${l}`).join('\n')
@@ -98,8 +99,21 @@ export const fsTools: ToolDef[] = [
     async run({ path, content }, { settings }) {
       const abs = checkPath(path, settings)
       await fs.mkdir(dirname(abs), { recursive: true })
-      await fs.writeFile(abs, content, 'utf8')
-      return `已写入 ${abs}（${Buffer.byteLength(content)} 字节）`
+      // 覆盖已有文件时沿用它的编码（GBK 的批处理、老项目源码改成 UTF-8 会出问题）；新内容无法用原编码表示时改用 UTF-8
+      // 旧文件很大时不为了判断编码把它整份读进来
+      const size = await fs.stat(abs).then((s) => s.size, () => 0)
+      const old = size && size <= 20 * 1024 * 1024 ? await readTextFile(abs).catch(() => undefined) : undefined
+      let data: Buffer = Buffer.from(content, 'utf8')
+      let note = ''
+      if (old?.encoding && (old.encoding !== 'utf8' || old.bom)) {
+        try {
+          data = encodeFile(content, old.encoding, old.bom)
+        } catch {
+          note = `，原文件是 ${old.encoding} 编码，新内容无法用它表示，已改为 UTF-8`
+        }
+      }
+      await fs.writeFile(abs, data)
+      return `已写入 ${abs}（${data.length} 字节${note}）`
     }
   },
   {
@@ -117,11 +131,12 @@ export const fsTools: ToolDef[] = [
     },
     async run({ path, old_str, new_str }, { settings }) {
       const abs = checkPath(path, settings)
-      const src = await fs.readFile(abs, 'utf8')
+      const { text: src, encoding, bom } = await readTextFile(abs, true)
+      if (!encoding) throw new Error('文件不是 UTF-8 / UTF-16 / GBK 文本，或含有无法原样写回的字节，不能安全修改（写回会损坏原内容）')
       const count = src.split(old_str).length - 1
       if (count === 0) throw new Error('old_str 在文件中未找到')
       if (count > 1) throw new Error(`old_str 出现了 ${count} 次，请提供更多上下文使其唯一`)
-      await fs.writeFile(abs, src.replace(old_str, () => new_str), 'utf8')
+      await fs.writeFile(abs, encodeFile(src.replace(old_str, () => new_str), encoding, bom))
       return `已修改 ${abs}`
     }
   },
