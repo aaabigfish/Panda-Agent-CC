@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'crypto'
+import { createHash } from 'crypto'
 import { app } from 'electron'
 import { promises as fs } from 'fs'
 import { join } from 'path'
@@ -17,14 +17,24 @@ function locked<T>(id: string, task: () => Promise<T>): Promise<T> {
   const result = (queues.get(id) ?? Promise.resolve()).then(task)
   const tail = result.catch(() => {})
   queues.set(id, tail)
-  void tail.then(() => queues.get(id) === tail && queues.delete(id))
+  void tail.then(() => {
+    if (queues.get(id) === tail) queues.delete(id)
+  })
   return result
 }
 
-/** 会话文件的原样内容（附件的大字段还是 refs，见下文）；读不出来返回 null */
+/** 读文件；文件不存在返回 null。其他读取错误（句柄用完、没有权限之类的临时故障）照常抛出，不能当成“没有这个文件” */
+const readOrNull = (file: string) =>
+  fs.readFile(file, 'utf8').catch((e: NodeJS.ErrnoException) => {
+    if (e.code === 'ENOENT') return null
+    throw e
+  })
+
+/** 会话文件的原样内容（附件的大字段还是 refs，见下文）；文件不存在或内容损坏返回 null */
 async function readRaw(id: string): Promise<Conversation | null> {
+  const text = await readOrNull(fileOf(id))
   try {
-    return JSON.parse(await fs.readFile(fileOf(id), 'utf8'))
+    return text === null ? null : JSON.parse(text)
   } catch {
     return null
   }
@@ -32,40 +42,32 @@ async function readRaw(id: string): Promise<Conversation | null> {
 
 const writeRaw = (c: Conversation) => fs.writeFile(fileOf(c.id), JSON.stringify(c), 'utf8')
 
-/** 列表、搜索用：读一个会话文件的原样内容，排在这个会话的其他读写后面；读不出来时抛错 */
-async function readFile(name: string): Promise<Conversation> {
-  const id = name.slice(0, -'.json'.length)
-  const c = await locked(id, () => readRaw(id))
-  if (!c) throw new Error(`unreadable conversation file: ${name}`)
-  return c
+/** 所有会话的 ID */
+async function conversationIds(): Promise<string[]> {
+  await fs.mkdir(dir(), { recursive: true })
+  return (await fs.readdir(dir())).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -'.json'.length))
 }
 
+/** 列表、搜索用：会话文件的原样内容，排在这个会话的其他读写后面；读不了的当作没有 */
+const readQueued = (id: string) => locked(id, () => readRaw(id)).catch(() => null)
+
 export async function listConversations(): Promise<ConversationMeta[]> {
-  await fs.mkdir(dir(), { recursive: true })
-  const files = (await fs.readdir(dir())).filter((f) => f.endsWith('.json'))
-  const metas = await Promise.all(
-    files.map(async (f): Promise<ConversationMeta | null> => {
-      try {
-        const c = await readFile(f)
-        return { id: c.id, projectId: c.projectId, title: c.title, pinned: c.pinned, archived: c.archived, updatedAt: c.updatedAt }
-      } catch {
-        return null
-      }
-    })
-  )
-  return metas.filter((m): m is ConversationMeta => !!m).sort((a, b) => b.updatedAt - a.updatedAt)
+  const all = await Promise.all((await conversationIds()).map(readQueued))
+  return all
+    .filter((c): c is Conversation => !!c)
+    .map((c) => ({ id: c.id, projectId: c.projectId, title: c.title, pinned: c.pinned, archived: c.archived, updatedAt: c.updatedAt }))
+    .sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
 /** 按标题和消息内容搜索会话，返回命中的会话 ID 及内容片段（标题命中时片段为空） */
 export async function searchConversations(query: string): Promise<{ id: string; snippet: string }[]> {
   const q = query.trim().toLowerCase()
   if (!q) return []
-  await fs.mkdir(dir(), { recursive: true })
-  const files = (await fs.readdir(dir())).filter((f) => f.endsWith('.json'))
   const hits = await Promise.all(
-    files.map(async (f) => {
+    (await conversationIds()).map(async (id) => {
       try {
-        const c = await readFile(f)
+        const c = await readQueued(id)
+        if (!c) return null
         if (c.title?.toLowerCase().includes(q)) return { id: c.id, snippet: '' }
         for (const m of c.messages) {
           if (m.role === 'tool' || !m.content) continue
@@ -76,7 +78,7 @@ export async function searchConversations(query: string): Promise<{ id: string; 
           return { id: c.id, snippet: (start > 0 ? '…' : '') + text }
         }
       } catch {
-        /* 跳过损坏的文件 */
+        /* 跳过内容不合规的文件 */
       }
       return null
     })
@@ -97,24 +99,25 @@ const INLINE_MAX = 1024
 
 /** 带大字段的对象：用户附件（data，PDF 还可能带提取出的文字）和工具截图（data） */
 type Payload = Record<string, unknown> & { refs?: Record<string, string> }
-const payloadsOf = (m: ChatMessage) => ((m.role === 'user' ? m.attachments : m.role === 'tool' ? m.images : undefined) ?? []) as unknown as Payload[]
+function payloadsOf(m: ChatMessage): Payload[] {
+  const list = m.role === 'user' ? m.attachments : m.role === 'tool' ? m.images : undefined
+  return (list ?? []) as unknown as Payload[]
+}
 
 /** 已经写过盘的对象 -> 写在哪个会话下、各个大字段的哈希。同一个对象在一次运行里会被保存很多遍，哈希和写盘只做一次 */
 const stored = new WeakMap<Payload, { convId: string; refs: Record<string, string> }>()
 
-/** 把一段内容存成文件，返回它的哈希。内容相同的文件已经在了就不再写；先写临时文件再改名，不会留下写了一半的文件 */
+/**
+ * 把一段内容存成文件，返回它的哈希。同样内容的文件已经完整地在那里就不再写；
+ * 靠大小判断是否完整，上次写到一半崩溃留下的残缺文件会被重写。
+ */
 async function writeBlob(convId: string, content: string): Promise<string> {
   const ref = createHash('sha256').update(content).digest('hex').slice(0, 32)
   const file = join(blobDir(convId), ref)
-  const exists = await fs.access(file).then(
-    () => true,
-    () => false
-  )
-  if (!exists) {
+  const size = (await fs.stat(file).catch(() => null))?.size
+  if (size !== Buffer.byteLength(content)) {
     await fs.mkdir(blobDir(convId), { recursive: true })
-    const tmp = `${file}.${randomUUID()}.tmp`
-    await fs.writeFile(tmp, content, 'utf8')
-    await fs.rename(tmp, file)
+    await fs.writeFile(file, content, 'utf8')
   }
   return ref
 }
@@ -124,23 +127,37 @@ async function slim(convId: string, p: Payload): Promise<Payload> {
   let hit = stored.get(p)
   if (hit?.convId !== convId) {
     const refs: Record<string, string> = {}
-    for (const [key, value] of Object.entries(p)) if (typeof value === 'string' && value.length > INLINE_MAX) refs[key] = await writeBlob(convId, value)
+    for (const [key, value] of Object.entries(p)) {
+      if (typeof value === 'string' && value.length > INLINE_MAX) refs[key] = await writeBlob(convId, value)
+    }
     hit = { convId, refs }
     stored.set(p, hit)
   }
-  const { refs } = hit
-  if (!Object.keys(refs).length) return p
-  return { ...Object.fromEntries(Object.entries(p).filter(([key]) => !(key in refs))), refs }
+  const keys = Object.keys(hit.refs)
+  if (!keys.length) return p
+  const out: Payload = { ...p, refs: hit.refs }
+  for (const key of keys) delete out[key]
+  return out
 }
 
-/** 把 p 的大字段读回来。有文件丢了（比如手动清理过 attachments 目录）返回 false */
+/** 一条消息写进 JSON 时的样子（hydrate 的反向） */
+async function slimMessage(convId: string, m: ChatMessage): Promise<ChatMessage> {
+  const payloads = payloadsOf(m)
+  if (!payloads.length) return m
+  const slimmed = await Promise.all(payloads.map((p) => slim(convId, p)))
+  return (m.role === 'user' ? { ...m, attachments: slimmed } : { ...m, images: slimmed }) as unknown as ChatMessage
+}
+
+/** 把 p 的大字段读回来。有文件不在了（比如手动清理过 attachments 目录）返回 false，p 保持原样 */
 async function fill(convId: string, p: Payload): Promise<boolean> {
   const { refs } = p
   if (!refs) return true
-  delete p.refs
-  const contents = await Promise.all(Object.values(refs).map((ref) => fs.readFile(join(blobDir(convId), ref), 'utf8').catch(() => null)))
-  Object.keys(refs).forEach((key, i) => contents[i] !== null && (p[key] = contents[i]))
+  const contents = await Promise.all(Object.values(refs).map((ref) => readOrNull(join(blobDir(convId), ref))))
   if (contents.includes(null)) return false
+  delete p.refs
+  Object.keys(refs).forEach((key, i) => {
+    p[key] = contents[i]
+  })
   stored.set(p, { convId, refs })
   return true
 }
@@ -162,7 +179,8 @@ async function hydrate(convId: string, m: ChatMessage): Promise<void> {
 export function getConversation(id: string): Promise<Conversation | null> {
   return locked(id, async () => {
     const c = await readRaw(id)
-    if (c) await Promise.all(c.messages.map((m) => hydrate(id, m)))
+    // 一条一条读：操作电脑的会话可能有几百张截图，同时打开几百个文件会撞上系统的句柄上限
+    for (const m of c?.messages ?? []) await hydrate(id, m)
     return c
   })
 }
@@ -177,14 +195,7 @@ export function saveConversation(c: Conversation): Promise<void> {
     const disk = await readRaw(c.id)
     if (disk) Object.assign(c, { title: disk.title, pinned: disk.pinned, archived: disk.archived, projectId: disk.projectId })
     const messages: ChatMessage[] = []
-    for (const m of c.messages) {
-      const payloads = payloadsOf(m)
-      if (!payloads.length) messages.push(m)
-      else {
-        const slimmed = await Promise.all(payloads.map((p) => slim(c.id, p)))
-        messages.push((m.role === 'user' ? { ...m, attachments: slimmed } : { ...m, images: slimmed }) as unknown as ChatMessage)
-      }
-    }
+    for (const m of c.messages) messages.push(await slimMessage(c.id, m))
     await writeRaw({ ...c, messages })
   })
 }

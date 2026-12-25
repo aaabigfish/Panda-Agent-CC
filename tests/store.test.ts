@@ -113,6 +113,17 @@ describe('conversation store', () => {
       expect(tool.images).toEqual([])
     })
 
+    it('treats any other read failure as an error, not as a lost attachment', async () => {
+      await saveConversation(conv('unreadable'))
+      const before = rawFile('unreadable')
+      // 把附件文件换成同名目录：读它会失败，但不是“文件不存在”
+      const file = join(userData, 'attachments', 'unreadable', blobs('unreadable')[0])
+      rmSync(file)
+      mkdirSync(file)
+      await expect(getConversation('unreadable')).rejects.toThrow()
+      expect(rawFile('unreadable')).toBe(before)
+    })
+
     it('can still save the conversation afterwards', async () => {
       const loaded = (await getConversation('lost'))!
       await saveConversation(loaded)
