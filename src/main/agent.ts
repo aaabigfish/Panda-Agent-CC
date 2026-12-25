@@ -189,6 +189,8 @@ async function compactConversation(conv: Conversation, req: Omit<LLMRequest, 'sy
   return true
 }
 
+const TRUNCATED_NOTE = '\n\n*[已达到最大输出长度，回答在这里被截断。发送"继续"可接着写，或在设置里调大最大输出]*'
+
 function browserContext(convId: string): string {
   const s = getBrowserState(convId)
   if (!s.tabs.length) return '(未打开任何标签页)'
@@ -345,7 +347,8 @@ export async function runAgent(
       partial = ''
       await push({
         role: 'assistant',
-        content: res.content,
+        // 纯文字回答被 max_tokens 截断时没有工具调用可以报错，直接在末尾注明，用户和模型（下次继续时）都能看到
+        content: res.truncated && !res.toolCalls.length ? res.content + TRUNCATED_NOTE : res.content,
         thinking: res.thinking,
         thinkingMs: thinkStart ? thinkEnd - thinkStart : undefined,
         toolCalls: res.toolCalls.length ? res.toolCalls : undefined,
