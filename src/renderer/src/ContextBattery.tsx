@@ -7,7 +7,13 @@ import type { ChatMessage } from '@shared/types'
 function estimate(m: ChatMessage): number {
   let chars = m.content.length
   let media = 0
-  if (m.role === 'user') for (const a of m.attachments ?? []) a.kind === 'text' ? (chars += a.data.length) : (media += a.kind === 'pdf' ? a.data.length / 400 : 1600)
+  if (m.role === 'user')
+    for (const a of m.attachments ?? []) {
+      // PDF 提取出的文字层（text 字段，由“PDF 文字提取”那个改动加入）有的话按文字算，和主进程一致；那个改动没合并时这个字段不存在
+      const text = a.kind === 'text' ? a.data : (a as { text?: string }).text
+      if (text !== undefined) chars += text.length
+      else media += a.kind === 'pdf' ? a.data.length / 400 : 1600
+    }
   if (m.role === 'assistant') chars += JSON.stringify(m.toolCalls ?? []).length
   if (m.role === 'tool') media += (m.images?.length ?? 0) * 1600
   return Math.ceil(chars / 2) + media

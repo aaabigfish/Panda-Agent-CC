@@ -25,6 +25,13 @@ describe('contextTokens', () => {
     expect(contextTokens([call], 0)).toBeGreaterThan(50)
   })
 
+  it('counts a PDF by its extracted text when it has one, else by its size', () => {
+    const pdf = { name: 'a.pdf', kind: 'pdf' as const, mediaType: 'application/pdf', data: 'x'.repeat(4000), size: 3000 }
+    expect(contextTokens([{ role: 'user', content: '', attachments: [pdf] }], 0)).toBe(10)
+    const withText = { ...pdf, text: 'y'.repeat(600) } as typeof pdf
+    expect(contextTokens([{ role: 'user', content: '', attachments: [withText] }], 0)).toBe(300)
+  })
+
   it('ignores everything before the compaction point', () => {
     expect(contextTokens([user('a'), reply(90000, 10), user('x'.repeat(100))], 2)).toBe(50)
   })
