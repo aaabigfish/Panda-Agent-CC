@@ -26,6 +26,13 @@ const MAX_OFFICE = 30 * 1024 * 1024
 const OFFICE_EXT = /^(doc[xm]|dot[xm]|xls[xm]|xlt[xm]|ppt[xm]|ppsx|potx|od[tsp])$/
 /** 旧版二进制 Office 格式：读不了，提示用户另存 */
 const LEGACY_OFFICE: Record<string, string> = { doc: 'docx', xls: 'xlsx', ppt: 'pptx', wps: 'docx', et: 'xlsx', dps: 'pptx' }
+/** 旧版 Office 文件（含 WPS）都是 OLE 复合文档，以这 8 个字节开头 */
+const OLE_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]
+/** 只认内容不认扩展名：不少系统导出的“.xls”其实是 HTML 表格或 CSV，那种按它实际的内容处理 */
+const isOle = async (file: File) => {
+  const head = new Uint8Array(await file.slice(0, OLE_MAGIC.length).arrayBuffer().catch(() => new ArrayBuffer(0)))
+  return OLE_MAGIC.every((b, i) => head[i] === b)
+}
 
 const ext = (name: string) => {
   const i = name.lastIndexOf('.')
@@ -83,7 +90,7 @@ export async function readAttachment(file: File): Promise<Attachment> {
     return readImage(file, imgType ?? file.type)
   }
   if (OFFICE_EXT.test(e)) return readOffice(file)
-  if (e in LEGACY_OFFICE) throw new Error(`${file.name} 是旧版 Office 格式，请另存为 .${LEGACY_OFFICE[e]} 后再上传`)
+  if (e in LEGACY_OFFICE && (await isOle(file))) throw new Error(`${file.name} 是旧版 Office 格式，请另存为 .${LEGACY_OFFICE[e]} 后再上传`)
   if (e === 'pdf' || file.type === 'application/pdf') {
     if (file.size > MAX_PDF) throw new Error(`${file.name} 过大（PDF 上限 20MB）`)
     return { name: file.name, kind: 'pdf', mediaType: 'application/pdf', data: toBase64(await file.arrayBuffer()), size: file.size }

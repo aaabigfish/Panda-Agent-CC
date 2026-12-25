@@ -87,6 +87,9 @@ function normalize(path: string): string {
   return parts.join('/')
 }
 
+/** 某个部件的关系文件：xl/workbook.xml -> xl/_rels/workbook.xml.rels */
+const relsPath = (part: string) => part.replace(/[^/]+$/, '_rels/$&.rels')
+
 /** 解析 .rels：Id -> Target（包内完整路径；Target 相对于 _rels 的上级目录） */
 async function rels(zip: Zip, path: string): Promise<Map<string, string>> {
   const map = new Map<string, string>()
@@ -100,15 +103,26 @@ async function rels(zip: Zip, path: string): Promise<Map<string, string>> {
   return map
 }
 
-const REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+/** r:id 属性的命名空间：通常的过渡版，和“Strict Open XML”另存出来的 Strict 版 */
+const REL_NS = ['http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'http://purl.oclc.org/ooxml/officeDocument/relationships']
+const relId = (e: Element) => REL_NS.map((ns) => e.getAttributeNS(ns, 'id')).find(Boolean) ?? ''
 
 /** 段落列表拼成正文：连续空行压成一行 */
 const joinBlocks = (lines: string[]) => lines.join('\n').replace(/\n{3,}/g, '\n\n').trim()
 
 // ---------------- Word ----------------
 
+/** Word 用来包住内容的透明容器：内容控件、自定义 XML、智能标记 */
+const WRAPPERS = new Set(['sdt', 'sdtContent', 'customXml', 'smartTag'])
+
+/** n 下面名为 name 的元素，穿过包装层：“重复节”等内容控件会把表格的行、单元格包在里面 */
+const through = (n: Element, name: string): Element[] =>
+  [...n.children].flatMap((c) => (c.localName === name ? [c] : WRAPPERS.has(c.localName) ? through(c, name) : []))
+
 function docxPara(p: Element): string {
   let s = ''
+  // 文本框、形状里的段落：各占一行，不和宿主段落的文字粘在一起
+  const nested: string[] = []
   const walk = (n: Element) => {
     for (const c of n.children) {
       switch (c.localName) {
@@ -122,9 +136,13 @@ function docxPara(p: Element): string {
         case 'cr':
           s += '\n'
           break
-        // 兼容回退内容与正文重复；删除线修订不算正文
+        case 'p':
+          nested.push(docxPara(c))
+          break
+        // 兼容回退内容与正文重复；修订里删掉的、移走的文字不算正文
         case 'Fallback':
         case 'del':
+        case 'moveFrom':
         case 'pPr':
         case 'rPr':
           break
@@ -134,15 +152,15 @@ function docxPara(p: Element): string {
     }
   }
   walk(p)
-  return s
+  return [s, ...nested].filter(Boolean).join('\n')
 }
 
 function docxBlocks(parent: Element, out: string[]) {
   for (const c of parent.children) {
     if (c.localName === 'p') out.push(docxPara(c))
     else if (c.localName === 'tbl') {
-      for (const tr of kids(c, 'tr')) {
-        const cells = kids(tr, 'tc').map((tc) => {
+      for (const tr of through(c, 'tr')) {
+        const cells = through(tr, 'tc').map((tc) => {
           const inner: string[] = []
           docxBlocks(tc, inner)
           return inner.filter(Boolean).join(' ').replace(/\s*\n\s*/g, ' ')
@@ -154,8 +172,8 @@ function docxBlocks(parent: Element, out: string[]) {
   }
 }
 
-async function docxText(zip: Zip): Promise<string> {
-  const doc = await zip.xml('word/document.xml')
+async function docxText(zip: Zip, part: string): Promise<string> {
+  const doc = await zip.xml(part)
   const body = doc && all(doc, 'body')[0]
   if (!body) throw new Error('文档里没有找到正文')
   const out: string[] = []
@@ -165,14 +183,23 @@ async function docxText(zip: Zip): Promise<string> {
 
 // ---------------- Excel ----------------
 
-const BUILTIN_DATE_FMTS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 46, 47, 50, 51, 52, 53, 54, 55, 56, 57, 58])
+const BUILTIN_DATE_FMTS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 47, 50, 51, 52, 53, 54, 55, 56, 57, 58])
+/** 内置格式 46 是 [h]:mm:ss */
+const BUILTIN_ELAPSED_FMT = 46
 
-/** 自定义数字格式是否是日期/时间（去掉引号、方括号内容后仍含 y m d h s） */
-const isDateFormat = (code: string) => /[ymdhs]/i.test(code.replace(/"[^"]*"|\[[^\]]*\]|\\./g, '').replace(/general/gi, ''))
+/** 数字单元格按格式分三类：日期 / 时间、累计时长、普通数字（undefined） */
+type NumberKind = 'date' | 'elapsed' | undefined
 
-/** 每个单元格样式（cellXfs 下标）是否为日期 */
-async function xlsxDateStyles(zip: Zip): Promise<boolean[]> {
-  const doc = await zip.xml('xl/styles.xml')
+function formatKind(code: string): NumberKind {
+  if (/\[(h+|m+|s+)\]/i.test(code)) return 'elapsed'
+  // 去掉不是格式指令的部分再看有没有 y m d h s：引号里的文字、[方括号]、\x 转义、_x 占位、*x 填充
+  const bare = code.replace(/"[^"]*"|\[[^\]]*\]|\\.|_.|\*./g, '').replace(/general/gi, '')
+  return /[ymdhs]/i.test(bare) ? 'date' : undefined
+}
+
+/** 每个单元格样式（cellXfs 下标）属于哪一类 */
+async function xlsxNumberKinds(zip: Zip, dir: string): Promise<NumberKind[]> {
+  const doc = await zip.xml(`${dir}styles.xml`)
   if (!doc) return []
   const custom = new Map<number, string>()
   for (const f of all(doc, 'numFmt')) custom.set(Number(f.getAttribute('numFmtId')), f.getAttribute('formatCode') ?? '')
@@ -180,7 +207,9 @@ async function xlsxDateStyles(zip: Zip): Promise<boolean[]> {
   if (!xfs) return []
   return kids(xfs, 'xf').map((xf) => {
     const id = Number(xf.getAttribute('numFmtId') ?? 0)
-    return custom.has(id) ? isDateFormat(custom.get(id)!) : BUILTIN_DATE_FMTS.has(id)
+    const code = custom.get(id)
+    if (code !== undefined) return formatKind(code)
+    return id === BUILTIN_ELAPSED_FMT ? 'elapsed' : BUILTIN_DATE_FMTS.has(id) ? 'date' : undefined
   })
 }
 
@@ -188,13 +217,20 @@ const pad = (n: number) => String(n).padStart(2, '0')
 
 /** Excel 日期序列号 -> 2024-01-31 / 2024-01-31 08:30:00 / 08:30:00 */
 function serialToDate(serial: number, date1904: boolean): string {
-  const ms = Math.round((serial + (date1904 ? 1462 : 0) - 25569) * 86400 * 1000)
-  const d = new Date(ms)
+  // 1900 日期系统把不存在的 1900-02-29 也算成一天（序列号 60），它之前的日期要补回这一天
+  const days = serial + (date1904 ? 1462 : serial < 60 ? 1 : 0)
+  const d = new Date(Math.round((days - 25569) * 86400 * 1000))
   if (isNaN(d.getTime())) return String(serial)
   const date = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())}`
   const time = `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`
   if (serial < 1) return time
   return Number.isInteger(serial) ? date : `${date} ${time}`
+}
+
+/** 累计时长（[h]:mm:ss）：1.5 天 -> 36:00:00 */
+function elapsed(days: number): string {
+  const total = Math.round(Math.abs(days) * 86400)
+  return `${days < 0 ? '-' : ''}${Math.floor(total / 3600)}:${pad(Math.floor((total % 3600) / 60))}:${pad(total % 60)}`
 }
 
 function colIndex(ref: string): number {
@@ -207,27 +243,53 @@ function colIndex(ref: string): number {
   return n - 1
 }
 
-/** 富文本里的注音（rPh）不算正文 */
+/** 字符串里的文字。富文本的注音（rPh）不算正文；_xHHHH_ 是 XML 里放不下的字符的转义（常见的是 _x000D_ 回车） */
 const plainT = (n: Element) =>
   all(n, 't')
     .filter((t) => !t.closest('rPh'))
     .map((t) => t.textContent ?? '')
     .join('')
+    .replace(/_x([0-9a-fA-F]{4})_/g, (_, hex: string) => String.fromCharCode(parseInt(hex, 16)))
 
-async function xlsxText(zip: Zip): Promise<string> {
-  const wb = await zip.xml('xl/workbook.xml')
+interface Workbook {
+  shared: string[]
+  kinds: NumberKind[]
+  date1904: boolean
+}
+
+/** 一个单元格显示出来的文字 */
+function cellText(c: Element, book: Workbook): string {
+  const t = c.getAttribute('t')
+  if (t === 'inlineStr') return plainT(c)
+  const v = kids(c, 'v')[0]?.textContent ?? ''
+  if (!v) return ''
+  if (t === 's') return book.shared[Number(v)] ?? ''
+  if (t === 'b') return v === '1' ? 'TRUE' : 'FALSE'
+  // str（公式算出的文本）、e（错误值）、d（ISO 日期）原样输出；没写 t 或写了 n 的是数字
+  if (t && t !== 'n') return v
+  const n = Number(v)
+  if (!Number.isFinite(n)) return v
+  const kind = book.kinds[Number(c.getAttribute('s') ?? 0)]
+  // 普通数字过一遍 Number：Excel 按 17 位有效数字存浮点数，19.99 在文件里是 19.989999999999998
+  return kind === 'date' ? serialToDate(n, book.date1904) : kind === 'elapsed' ? elapsed(n) : String(n)
+}
+
+async function xlsxText(zip: Zip, part: string): Promise<string> {
+  const wb = await zip.xml(part)
   if (!wb) throw new Error('表格里没有找到工作簿')
-  const relMap = await rels(zip, 'xl/_rels/workbook.xml.rels')
-  const sst = await zip.xml('xl/sharedStrings.xml')
-  const shared = sst ? all(sst, 'si').map(plainT) : []
-  const dateStyles = await xlsxDateStyles(zip)
-  const date1904 = all(wb, 'workbookPr')[0]?.getAttribute('date1904') === '1'
+  const dir = part.slice(0, part.lastIndexOf('/') + 1)
+  const relMap = await rels(zip, relsPath(part))
+  const sst = await zip.xml(`${dir}sharedStrings.xml`)
+  const book: Workbook = {
+    shared: sst ? all(sst, 'si').map(plainT) : [],
+    kinds: await xlsxNumberKinds(zip, dir),
+    date1904: ['1', 'true'].includes(all(wb, 'workbookPr')[0]?.getAttribute('date1904') ?? '')
+  }
 
   const out: string[] = []
   let total = 0
   for (const s of all(wb, 'sheet')) {
-    const rid = s.getAttributeNS(REL_NS, 'id') ?? ''
-    const path = relMap.get(rid)
+    const path = relMap.get(relId(s))
     const doc = path ? await zip.xml(path) : null
     if (!doc) continue // 图表工作表等
     const lines: string[] = []
@@ -238,14 +300,8 @@ async function xlsxText(zip: Zip): Promise<string> {
         const ref = c.getAttribute('r')
         const col = ref ? colIndex(ref) : next
         next = col + 1
-        const t = c.getAttribute('t')
-        const v = kids(c, 'v')[0]?.textContent ?? ''
-        let val = v
-        if (t === 's') val = shared[Number(v)] ?? ''
-        else if (t === 'inlineStr') val = plainT(c)
-        else if (t === 'b') val = v === '1' ? 'TRUE' : 'FALSE'
-        else if (v && !t && dateStyles[Number(c.getAttribute('s') ?? 0)] && !isNaN(Number(v))) val = serialToDate(Number(v), date1904)
-        if (val && col >= 0) cells[col] = val.replace(/\t/g, ' ').replace(/\r?\n/g, ' ')
+        const val = cellText(c, book)
+        if (val && col >= 0) cells[col] = val.replace(/[\t\r\n]+/g, ' ')
       }
       if (!cells.length) continue
       const line = Array.from(cells, (x) => x ?? '').join('\t')
@@ -270,13 +326,11 @@ const slideParas = (doc: Document) =>
     )
     .filter((x) => x.trim())
 
-/** 幻灯片按演示顺序排列：调整顺序只改 presentation.xml 的 sldIdLst，不改文件名 */
-async function slideOrder(zip: Zip): Promise<string[]> {
-  const pres = await zip.xml('ppt/presentation.xml')
-  const relMap = await rels(zip, 'ppt/_rels/presentation.xml.rels')
-  const listed = (pres ? all(pres, 'sldId') : [])
-    .map((s) => relMap.get(s.getAttributeNS(REL_NS, 'id') ?? ''))
-    .filter((p): p is string => !!p && zip.has(p))
+/** 幻灯片按演示顺序排列：调整顺序只改演示文稿主部件里的 sldIdLst，不改文件名 */
+async function slideOrder(zip: Zip, part: string): Promise<string[]> {
+  const pres = await zip.xml(part)
+  const relMap = await rels(zip, relsPath(part))
+  const listed = (pres ? all(pres, 'sldId') : []).map((s) => relMap.get(relId(s))).filter((p): p is string => !!p && zip.has(p))
   if (listed.length) return listed
   // 清单缺失或损坏时退回按文件编号
   return zip
@@ -285,8 +339,8 @@ async function slideOrder(zip: Zip): Promise<string[]> {
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
 }
 
-async function pptxText(zip: Zip): Promise<string> {
-  const slides = await slideOrder(zip)
+async function pptxText(zip: Zip, part: string): Promise<string> {
+  const slides = await slideOrder(zip, part)
   if (!slides.length) throw new Error('演示文稿里没有找到幻灯片')
   const out: string[] = []
   let total = 0
@@ -295,7 +349,7 @@ async function pptxText(zip: Zip): Promise<string> {
     const doc = await zip.xml(path)
     const body = doc ? slideParas(doc) : []
     // 演讲者备注
-    const rel = await rels(zip, path.replace('slides/', 'slides/_rels/') + '.rels')
+    const rel = await rels(zip, relsPath(path))
     const notePath = [...rel.values()].find((t) => /notesSlides\//.test(t))
     const noteDoc = notePath ? await zip.xml(notePath) : null
     const notes = noteDoc ? slideParas(noteDoc).filter((x) => !/^\d+$/.test(x.trim())) : []
@@ -315,20 +369,39 @@ async function odfText(zip: Zip): Promise<string> {
     [...p.childNodes]
       .map((n) => {
         if (n.nodeType === 3) return n.textContent ?? ''
+        if (n.nodeType !== 1) return ''
         const e = n as Element
         if (e.localName === 'tab') return '\t'
         if (e.localName === 'line-break') return '\n'
         if (e.localName === 's') return ' '.repeat(Number(e.getAttribute('text:c') ?? 1))
-        return n.nodeType === 1 ? para(e) : ''
+        // 批注（作者、时间、内容）不是正文
+        return e.localName === 'annotation' ? '' : para(e)
       })
       .join('')
+  /** 重复次数：表格把相邻的相同 / 空单元格、相同的行只存一份，再写上重复几次 */
+  const repeated = (e: Element, attr: string, max: number) => Math.min(Number(e.getAttribute(attr)) || 1, max)
   const walk = (n: Element) => {
     for (const c of n.children) {
+      // 修订记录里存着已经删掉的内容
+      if (c.localName === 'tracked-changes') continue
       if (c.localName === 'p' || c.localName === 'h') out.push(para(c))
       else if (c.localName === 'table-row') {
-        const cells = kids(c, 'table-cell').map((cell) => all(cell, 'p').map(para).join(' '))
+        const cells: string[] = []
+        for (const cell of c.children) {
+          // covered-table-cell 是被合并单元格盖住的位置，也占一列
+          if (cell.localName !== 'table-cell' && cell.localName !== 'covered-table-cell') continue
+          const text = all(cell, 'p')
+            .filter((p) => !p.closest('annotation'))
+            .map(para)
+            .join(' ')
+          // 空单元格的重复次数可能是“一直到最后一列”（上万）；行尾的空列反正要去掉，不必全部展开
+          const count = repeated(cell, 'table:number-columns-repeated', text ? 1000 : 256)
+          for (let i = 0; i < count; i++) cells.push(text)
+        }
         while (cells.length && !cells[cells.length - 1]) cells.pop()
-        if (cells.length) out.push(cells.join('\t'))
+        if (!cells.length) continue
+        const line = cells.join('\t')
+        for (let i = repeated(c, 'table:number-rows-repeated', 1000); i > 0; i--) out.push(line)
       } else walk(c)
     }
   }
@@ -338,18 +411,36 @@ async function odfText(zip: Zip): Promise<string> {
 
 // ---------------- 入口 ----------------
 
-/** 支持的格式：包内的标志文件 -> 提取函数（扩展名可能不准，以包内实际内容为准） */
-const FORMATS = [
-  { marker: 'word/document.xml', extract: docxText },
-  { marker: 'xl/workbook.xml', extract: xlsxText },
-  { marker: 'ppt/presentation.xml', extract: pptxText },
-  { marker: 'content.xml', extract: odfText }
+/** OOXML 的三种文档：主部件所在目录、没有 .rels 时的默认主部件、提取函数 */
+const OOXML = [
+  { dir: 'word/', main: 'word/document.xml', extract: docxText },
+  { dir: 'xl/', main: 'xl/workbook.xml', extract: xlsxText },
+  { dir: 'ppt/', main: 'ppt/presentation.xml', extract: pptxText }
 ]
+
+/**
+ * 主部件（正文所在的那个 XML）的路径。按规范要从 _rels/.rels 的 officeDocument 关系里找，
+ * 不能假定固定文件名（有的生成器写成 word/document2.xml）；没有 .rels 时才用默认名。
+ */
+async function mainPart(zip: Zip): Promise<string | undefined> {
+  const doc = await zip.xml('_rels/.rels')
+  const target = doc && all(doc, 'Relationship').find((r) => r.getAttribute('Type')?.endsWith('/officeDocument'))?.getAttribute('Target')
+  const part = target ? normalize(target.replace(/^\//, '')) : OOXML.find((f) => zip.has(f.main))?.main
+  return part && zip.has(part) ? part : undefined
+}
 
 export async function extractOffice(buf: ArrayBuffer): Promise<string> {
   const zip = new Zip(buf)
-  const format = FORMATS.find((f) => zip.has(f.marker))
-  if (!format) throw new Error('不是有效的 Office 文档')
-  const text = await format.extract(zip)
-  return text.length > MAX_CHARS ? `${text.slice(0, MAX_CHARS)}\n\n…（内容过长，已截断，仅保留前 ${MAX_CHARS} 个字符）` : text
+  let text: string
+  // 扩展名可能不准，以包内实际内容为准。OpenDocument 的正文固定在根目录的 content.xml
+  if (zip.has('content.xml')) text = await odfText(zip)
+  else {
+    const part = await mainPart(zip)
+    const format = OOXML.find((f) => part?.startsWith(f.dir))
+    if (!part || !format) throw new Error('不是有效的 Office 文档')
+    text = await format.extract(zip, part)
+  }
+  if (text.length <= MAX_CHARS) return text
+  // 不把代理对（emoji 等）切成两半：落单的半个字符发给模型接口会被当成非法 JSON 拒绝
+  return `${text.slice(0, MAX_CHARS).replace(/[\ud800-\udbff]$/, '')}\n\n…（内容过长，已截断，仅保留前 ${MAX_CHARS} 个字符）`
 }
