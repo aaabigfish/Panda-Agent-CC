@@ -256,22 +256,19 @@ export default function Chat({ settings, project, onEditProject, onOpenMemory, o
   const [input, setInput] = useState('')
   const [atts, setAtts] = useState<Attachment[]>([])
   const [attError, setAttError] = useState('')
+  // 正在读取 / 解析的附件批次数：读完之前不能发送，否则消息会漏掉附件
+  const [reading, setReading] = useState(0)
   const [dragging, setDragging] = useState(false)
   const bottomRef = useRef<HTMLDivElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
-  const addFiles = async (files: Iterable<File>) => {
-    const errs: string[] = []
-    const added: Attachment[] = []
-    for (const f of files) {
-      try {
-        added.push(await readAttachment(f))
-      } catch (e) {
-        errs.push((e as Error).message)
-      }
-    }
+  const addFiles = async (files: File[]) => {
+    setReading((n) => n + 1)
+    const results = await Promise.allSettled(files.map(readAttachment))
+    setReading((n) => n - 1)
+    const added = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
     if (added.length) setAtts((a) => [...a, ...added])
-    setAttError(errs.join('\n'))
+    setAttError(results.flatMap((r) => (r.status === 'rejected' ? [(r.reason as Error).message] : [])).join('\n'))
   }
 
   const tasks = useMemo(() => taskInfos(messages), [messages])
@@ -283,7 +280,7 @@ export default function Chat({ settings, project, onEditProject, onOpenMemory, o
 
   const submit = () => {
     const t = input.trim()
-    if ((!t && !atts.length) || running) return
+    if ((!t && !atts.length) || running || reading) return
     setInput('')
     setAtts([])
     setAttError('')
@@ -439,6 +436,7 @@ export default function Chat({ settings, project, onEditProject, onOpenMemory, o
         {attError && <div className="mb-2 text-xs text-danger whitespace-pre-wrap">{attError}</div>}
         {ask && <AskCard req={ask} />}
         <div className="rounded-2xl border border-line bg-card px-3.5 pt-3 pb-2.5 shadow-[0_4px_20px_rgba(0,0,0,0.12)] focus-within:border-scroll transition-colors">
+          {reading > 0 && <div className="mb-2 px-1 text-xs text-mute">正在读取附件…</div>}
           {atts.length > 0 && (
             <div className="flex flex-wrap gap-2 mb-2">
               {atts.map((a, i) => (
@@ -542,9 +540,9 @@ export default function Chat({ settings, project, onEditProject, onOpenMemory, o
             ) : (
               <button
                 className="w-8 h-8 rounded-lg bg-accent hover:bg-accent-hover text-white flex items-center justify-center transition-colors disabled:opacity-40 disabled:hover:bg-accent"
-                title="发送"
+                title={reading ? '附件读取完成后才能发送' : '发送'}
                 onClick={submit}
-                disabled={!input.trim() && !atts.length}
+                disabled={(!input.trim() && !atts.length) || reading > 0}
               >
                 <svg viewBox="0 0 24 24" className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M12 19V5M5 12l7-7 7 7" />

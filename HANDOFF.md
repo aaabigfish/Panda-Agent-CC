@@ -195,6 +195,7 @@ panda-agent-cc/
   - 消息里没有二进制附件时，content 仍是纯字符串，以兼容 DeepSeek 等模型。
 - 不支持视觉的模型（例如 DeepSeek）收到图片或 PDF 会报错。
 - 主窗口的 `will-navigate` 会拦截 `file:` 跳转，避免把文件拖到非聊天区域时整页被替换。
+- 附件读取期间发送按钮禁用并提示“正在读取附件…”（`Chat.tsx` 的 `reading`），避免消息漏掉还没读完的附件。
 
 ### 项目（Project）
 
