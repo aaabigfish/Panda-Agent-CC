@@ -1,6 +1,6 @@
 import type { WebContents } from 'electron'
 import * as browser from '../browser'
-import { truncate, type ToolDef } from './types'
+import { orAbort, truncate, type ToolDef } from './types'
 
 const tabIdProp = { tabId: { type: 'number', description: '标签页 ID，省略则为当前激活的标签页' } }
 const targetProps = {
@@ -9,6 +9,7 @@ const targetProps = {
   selector: { type: 'string', description: 'CSS 选择器（与 ref 二选一）' }
 }
 
+// 调用处都包了 orAbort：页面加载最多等 10～20 秒，这期间点停止要立刻生效
 function waitLoad(c: WebContents, timeoutMs = 20000) {
   return new Promise<void>((resolve) => {
     const done = () => {
@@ -105,12 +106,12 @@ export const browserTools: ToolDef[] = [
       if (newTab || !browser.getState(ctx.convId).tabs.length) {
         const id = browser.createTab(ctx.convId, url)
         const c = browser.getWebContents(ctx.convId, id)
-        await waitLoad(c)
+        await orAbort(waitLoad(c), ctx.signal)
         return info(c)
       }
       const c = browser.getWebContents(ctx.convId, tabId)
       browser.activateTab(c.id)
-      await browser.navigate(c.id, url)
+      await orAbort(browser.navigate(c.id, url), ctx.signal)
       return info(c)
     }
   },
@@ -130,7 +131,7 @@ export const browserTools: ToolDef[] = [
         return `已关闭标签页 ${c.id}`
       }
       browser.nav(c.id, action)
-      await waitLoad(c)
+      await orAbort(waitLoad(c), ctx.signal)
       return info(c)
     }
   },
@@ -185,7 +186,7 @@ export const browserTools: ToolDef[] = [
       c.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 })
       c.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 })
       await new Promise((r) => setTimeout(r, 500))
-      await waitLoad(c, 10000)
+      await orAbort(waitLoad(c, 10000), ctx.signal)
       return `已点击 (${x}, ${y})\n${info(c)}`
     }
   },
@@ -215,7 +216,7 @@ export const browserTools: ToolDef[] = [
       if (submit) {
         pressKey(c, 'Enter')
         await new Promise((r) => setTimeout(r, 500))
-        await waitLoad(c, 10000)
+        await orAbort(waitLoad(c, 10000), ctx.signal)
       }
       return `已输入 ${text.length} 个字符${submit ? ' 并回车' : ''}\n${info(c)}`
     }

@@ -24,6 +24,16 @@ export interface ToolDef {
   run(args: any, ctx: ToolContext): Promise<string | ToolOutput>
 }
 
+/** 等 p 完成；期间用户点了停止就立刻以“已停止”结束，不再等（p 本身不会被取消） */
+export function orAbort<T>(p: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(new Error('已停止'))
+    if (signal.aborted) return stop()
+    signal.addEventListener('abort', stop, { once: true })
+    p.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop))
+  })
+}
+
 const MAX_OUTPUT = 30000
 
 export function truncate(s: string, max = MAX_OUTPUT): string {

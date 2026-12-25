@@ -157,6 +157,7 @@ panda-agent-cc/
   - OpenAI：tool 消息只能是文本，所以在这批 tool 消息后追加一条带 `image_url` 的 user 消息。
   - 只发送最近 3 张截图（`keepRecentImages`），更早的替换为文字占位。
 - 系统提示词的环境信息里会列出本会话的浏览器标签页，方便 LLM 理解“我打开的页面”。
+- 等页面加载（`waitLoad`、`browser.navigate`，最长 10～20 秒）的地方都包了 `orAbort`（`tools/types.ts`），点停止时工具立刻以“已停止”结束，页面留在后台继续加载。
 
 ### Computer Use（src/main/computer.ts + tools/computer.ts）
 
