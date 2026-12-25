@@ -1,7 +1,7 @@
 import { OS_NAME, SHELL_NAME } from '../platform'
 import { getTask, killTask, killTree, spawnShell, startTask, stripAnsi, taskOutput } from '../tasks'
 import { checkPath } from './fs'
-import { truncate, type ToolDef } from './types'
+import { OutputBuffer, truncate, type ToolDef } from './types'
 
 const fmtStatus = (s: string) => ({ running: '运行中', done: '已完成', failed: '失败', killed: '已停止' })[s] ?? s
 
@@ -40,13 +40,14 @@ export const shellTools: ToolDef[] = [
       }
       return new Promise((resolve) => {
         const child = spawnShell(command, dir)
-        let out = ''
-        const onData = (d: string) => (out += d)
+        const out = new OutputBuffer()
+        let note = ''
+        const onData = (d: string) => out.push(d)
         child.stdout!.on('data', onData)
         child.stderr!.on('data', onData)
         const kill = () => killTree(child)
         const timer = setTimeout(() => {
-          out += `\n[超时 ${timeout}s，已终止。常驻/长时间命令请用 background: true]`
+          note = `\n[超时 ${timeout}s，已终止。常驻/长时间命令请用 background: true]`
           kill()
         }, timeout * 1000)
         signal.addEventListener('abort', kill, { once: true })
@@ -57,7 +58,7 @@ export const shellTools: ToolDef[] = [
         }
         child.on('close', (code) => {
           cleanup()
-          resolve(truncate(`exit code: ${code}\n${stripAnsi(out)}`))
+          resolve(`exit code: ${code}\n${stripAnsi(out.toString())}${note}`)
         })
         child.on('error', (e) => {
           cleanup()
