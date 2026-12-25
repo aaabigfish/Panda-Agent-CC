@@ -1,3 +1,4 @@
+import { memo } from 'react'
 import type { ChatMessage } from '@shared/types'
 
 /**
@@ -35,8 +36,12 @@ export function contextTokens(messages: ChatMessage[], from: number): number {
 
 const fmtK = (n: number) => n.toLocaleString('en-US', { notation: 'compact' })
 
-/** 电池样式的会话长度指示：填充越满，离自动压缩越近 */
-export default function ContextBattery({ messages, compactUpto, limit }: { messages: ChatMessage[]; compactUpto: number; limit: number }) {
+/**
+ * 电池样式的会话长度指示：填充越满，离自动压缩越近。
+ * memo：聊天区每来一个流式片段、每敲一下键盘都会重渲染，消息没变就不必重新估算
+ * （接口不返回用量时，估算要把整个会话的工具调用参数都过一遍）。
+ */
+export default memo(function ContextBattery({ messages, compactUpto, limit }: { messages: ChatMessage[]; compactUpto: number; limit: number }) {
   // 上限为 0 表示不自动压缩，没有“满”的概念
   if (limit <= 0) return null
   const used = contextTokens(messages, compactUpto)
@@ -56,4 +61,4 @@ export default function ContextBattery({ messages, compactUpto, limit }: { messa
       {pct}%
     </div>
   )
-}
+})
