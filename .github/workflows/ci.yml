@@ -8,6 +8,11 @@ on:
 permissions:
   contents: read
 
+# 同一个分支有新的推送时，取消还在跑的旧检查
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   check:
     runs-on: ubuntu-latest
