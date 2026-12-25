@@ -187,7 +187,7 @@ panda-agent-cc/
 - 分类与限制：
   - 图片：png/jpg/gif/webp/bmp。长边 >2048 或体积 >3.5MB 时用 canvas 缩放并转 JPEG。
   - PDF：≤20MB，以 base64 存储。
-  - 文本/代码：按扩展名白名单或 `text/*` 判断，≤1MB；含 `\0` 的文件视为二进制并拒绝。
+  - 文本：不看扩展名，只看内容（`textDecode.ts`）。≤1MB 且能解码成文本的都当文本读取（.jwt、.pem、无扩展名配置等）。依次尝试 UTF-16（BOM）/ UTF-8 / GB18030，最后按 windows-1252 兜底；含 `\0` 或控制字符过多的视为二进制并拒绝。UTF-8 做了两处容错：首尾被按字节截断的半个字符会先去掉；夹了少量坏字节但绝大部分合法时仍按 UTF-8 读（坏处显示 �）。高位字节后面大多跟 ASCII 的视为西欧单字节编码，不交给 GB18030。
 - 发给 LLM 的格式：
   - 文本附件拼成 `<file name="...">内容</file>`，放进用户消息正文。
   - Anthropic：图片用 `image` block，PDF 用 `document` block。
