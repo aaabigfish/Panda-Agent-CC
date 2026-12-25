@@ -58,6 +58,19 @@ async function readImage(file: File, mediaType: string): Promise<Attachment> {
   return { name: file.name, kind: 'image', mediaType: outType, data, size: Math.floor((data.length * 3) / 4) }
 }
 
+async function readPdf(file: File): Promise<Attachment> {
+  const buf = await file.arrayBuffer()
+  const data = toBase64(buf)
+  // 同时提取文字层：不支持原生 PDF 的模型也能读到内容。提取失败不影响上传；解析模块按需加载
+  const text = await import('./pdf')
+    .then((m) => m.extractPdf(buf))
+    .catch((err) => {
+      console.warn('PDF 文本提取失败', err)
+      return ''
+    })
+  return { name: file.name, kind: 'pdf', mediaType: 'application/pdf', data, size: file.size, ...(text ? { text } : {}) }
+}
+
 export async function readAttachment(file: File): Promise<Attachment> {
   const e = ext(file.name)
   const imgType = IMAGE_TYPES[e] ?? (file.type in IMAGE_TYPES ? file.type : undefined)
@@ -67,7 +80,7 @@ export async function readAttachment(file: File): Promise<Attachment> {
   }
   if (e === 'pdf' || file.type === 'application/pdf') {
     if (file.size > MAX_PDF) throw new Error(`${file.name} 过大（PDF 上限 20MB）`)
-    return { name: file.name, kind: 'pdf', mediaType: 'application/pdf', data: toBase64(await file.arrayBuffer()), size: file.size }
+    return readPdf(file)
   }
   if (TEXT_EXTS.has(e) || file.type.startsWith('text/') || file.type === 'application/json') {
     if (file.size > MAX_TEXT) throw new Error(`${file.name} 过大（文本上限 1MB）`)

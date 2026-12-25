@@ -7,6 +7,8 @@ export interface ProviderConfig {
   baseURL?: string
   apiKey: string
   models: string[]
+  /** PDF 附件怎么发给这个接口：native 发原文件，text 发提取出的文字；不填则按域名判断（官方接口发原文件） */
+  pdf?: 'native' | 'text'
 }
 
 export interface SshHost {
@@ -107,6 +109,8 @@ export interface Attachment {
   /** image / pdf 为 base64（不含 data: 前缀）；text 为文件原文 */
   data: string
   size: number
+  /** 仅 pdf：提取出的文字层（扫描件没有）。模型或接口不支持原生 PDF 时改发这段文本 */
+  text?: string
 }
 
 /** ts: 消息产生时间（毫秒时间戳），旧消息可能没有 */

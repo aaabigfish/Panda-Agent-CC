@@ -124,6 +124,7 @@ panda-agent-cc/
 - OpenAI：流式返回的 tool_calls 按 index 累积参数；参数 JSON 解析失败时，原文放进 `_invalid_json`。
 - 输出达到 `max_tokens` 被截断时（Anthropic `stop_reason: max_tokens` / OpenAI `finish_reason: length`），`LLMResult.truncated` 为 true，agent 不执行最后一个工具调用，而是把“参数不完整”作为工具结果回给模型。原因：Anthropic SDK 会把半截 JSON 容错解析成缺字段或数字变短的对象。
 - Token 用量：每次 LLM 调用的 usage 存在对应 assistant 消息的 `usage` 字段（OpenAI 需 `stream_options.include_usage`）；Chat.tsx 按“用户消息到下一条用户消息”汇总为一次任务，在任务末尾显示。
+- 发请求前，`callLLM` 用 `wellFormed()` 把 system、消息、工具定义里落单的半个代理对（按长度截断时切开的 emoji）换成 �。含半个字符的请求会被接口当成非法 JSON 拒绝，而且消息留在历史里之后每次都失败，所以统一在出口处理。
 
 ### 工具细节
 
@@ -190,10 +191,11 @@ panda-agent-cc/
   - 文本/代码：按扩展名白名单或 `text/*` 判断，≤1MB；含 `\0` 的文件视为二进制并拒绝。
 - 发给 LLM 的格式：
   - 文本附件拼成 `<file name="...">内容</file>`，放进用户消息正文。
-  - Anthropic：图片用 `image` block，PDF 用 `document` block。
-  - OpenAI：图片用 `image_url`（data URL），PDF 用 `{type:'file'}`（需要模型支持）。
+  - 图片：Anthropic 用 `image` block，OpenAI 用 `image_url`（data URL）。
+  - PDF：上传时用 pdfjs-dist 提取文字层存到 `Attachment.text`（`pdf.ts`，按需加载；平均每页不足 20 字的视为扫描件，不带 `text`）。默认只有官方接口（baseURL 为空或域名是 anthropic.com / openai.com，见 `supportsNativePdf`）才发原生文件块（`document` / `{type:'file'}`）；第三方中转和兼容接口多数不认识文件块、只能看到文件名，所以改发提取出的文字。设置 → 模型里每个服务商有“PDF 附件”选项（`ProviderConfig.pdf`），可以强制发原文件或只发文字。扫描件没有文字可发，始终发原生文件块。
   - 消息里没有二进制附件时，content 仍是纯字符串，以兼容 DeepSeek 等模型。
-- 不支持视觉的模型（例如 DeepSeek）收到图片或 PDF 会报错。
+- 不支持视觉的模型（例如 DeepSeek）收到图片或扫描件 PDF 会报错。
+- 上下文压缩时，文本附件和 PDF 的文字层（首尾截断）会一并交给摘要模型，否则压缩后模型只剩文件名。
 - 主窗口的 `will-navigate` 会拦截 `file:` 跳转，避免把文件拖到非聊天区域时整页被替换。
 
 ### 项目（Project）

@@ -3,6 +3,7 @@ import OpenAI from 'openai'
 import { net } from 'electron'
 import type { Attachment, ChatMessage, ImageBlock, ProviderConfig, ThinkingBlock, ThinkingEffort, ToolCall, Usage } from '@shared/types'
 import type { ToolDef } from '../tools/types'
+import { wellFormed } from './wellFormed'
 
 // 用 Chromium 网络栈发请求，自动走系统代理（Node 自带的 fetch 不读系统代理）。
 // Chromium 不允许手动设置 content-length 等头，否则报 ERR_INVALID_ARGUMENT，需剔除。
@@ -52,8 +53,8 @@ export interface LLMResult {
   usage?: Usage
 }
 
-/** 单次调用内部参数：historyThinking = 是否把历史里的思考内容回传给 API */
-type CallReq = LLMRequest & { historyThinking: boolean }
+/** 单次调用内部参数：historyThinking = 是否把历史里的思考内容回传给 API；nativePdf = PDF 是否以原生文件块发送 */
+type CallReq = LLMRequest & { historyThinking: boolean; nativePdf: boolean }
 
 const MAX_RETRIES = 10
 /** 各模型实际允许的最大输出 token（从 API 报错中学到），key = providerId::model */
@@ -93,6 +94,8 @@ function sleep(ms: number, signal: AbortSignal) {
 
 export async function callLLM(req: LLMRequest): Promise<LLMResult> {
   if (!req.provider.apiKey) throw new Error(`Provider "${req.provider.name}" 未配置 API Key，请在设置中填写`)
+  // 请求里不能有半个字符，否则整个请求会被接口拒绝（见 wellFormed）
+  req = { ...req, system: wellFormed(req.system), messages: wellFormed(req.messages), tools: wellFormed(req.tools) }
   const key = `${req.provider.id}::${req.model}`
   // 思考相关报错的降级：0 正常；1 不回传历史思考内容；2 本次关闭思考
   let fallback = 0
@@ -105,7 +108,8 @@ export async function callLLM(req: LLMRequest): Promise<LLMResult> {
         maxTokens,
         thinking: thinkingOn ? req.thinking : 'off',
         // Anthropic 仅在开启思考时回传思考块；OpenAI 兼容接口（DeepSeek 等）工具循环中需回传 reasoning_content
-        historyThinking: fallback === 0 && (req.provider.type !== 'anthropic' || thinkingOn)
+        historyThinking: fallback === 0 && (req.provider.type !== 'anthropic' || thinkingOn),
+        nativePdf: supportsNativePdf(req.provider)
       }
       return await (req.provider.type === 'anthropic' ? callAnthropic(r) : callOpenAI(r))
     } catch (e) {
@@ -136,26 +140,51 @@ export async function callLLM(req: LLMRequest): Promise<LLMResult> {
 
 // ---------------- 附件 ----------------
 
-const fileText = (a: Attachment) => `<file name="${a.name}">\n${a.data}\n</file>`
+/** 该附件以文本形式发送时的内容；要作为图片 / 文件块发送则返回 undefined */
+const inlineText = (a: Attachment, nativePdf: boolean) => (a.kind === 'text' ? a.data : a.kind === 'pdf' && !nativePdf ? a.text : undefined)
 
-/** 文本附件拼进正文；图片 / PDF 单独返回 */
-function splitAttachments(m: Extract<ChatMessage, { role: 'user' }>) {
-  const atts = m.attachments ?? []
-  const texts = atts.filter((a) => a.kind === 'text').map(fileText)
-  const text = [...texts, m.content].filter(Boolean).join('\n\n') || '(见附件)'
-  return { text, binaries: atts.filter((a) => a.kind !== 'text') }
+/**
+ * 文本附件拼进正文；图片 / PDF 单独返回。
+ * nativePdf 为 false 时，有文字层的 PDF 也按文本发送。
+ */
+function splitAttachments(m: Extract<ChatMessage, { role: 'user' }>, nativePdf: boolean) {
+  const texts: string[] = []
+  const binaries: Attachment[] = []
+  for (const a of m.attachments ?? []) {
+    const t = inlineText(a, nativePdf)
+    if (t === undefined) binaries.push(a)
+    else texts.push(`<file name="${a.name}">\n${t}\n</file>`)
+  }
+  return { text: [...texts, m.content].filter(Boolean).join('\n\n') || '(见附件)', binaries }
+}
+
+/**
+ * PDF 以原生文件块发送，还是发提取出的文字。服务商设置里可以指定；没指定时按域名判断：
+ * 只有官方接口确定支持文件块，第三方中转 / 兼容接口多数不认识它，而且不报错、只让模型看到文件名，
+ * 所以没法像 noThinking 那样从报错里学。
+ */
+function supportsNativePdf(provider: ProviderConfig) {
+  if (provider.pdf) return provider.pdf === 'native'
+  if (!provider.baseURL) return true
+  const official = provider.type === 'anthropic' ? 'anthropic.com' : 'openai.com'
+  try {
+    const host = new URL(provider.baseURL).hostname
+    return host === official || host.endsWith('.' + official)
+  } catch {
+    return false
+  }
 }
 
 // ---------------- Anthropic ----------------
 
-function toAnthropic(messages: ChatMessage[], withThinking: boolean): Anthropic.MessageParam[] {
+function toAnthropic(messages: ChatMessage[], withThinking: boolean, nativePdf: boolean): Anthropic.MessageParam[] {
   const out: Anthropic.MessageParam[] = []
   // 仅保留最后一条用户消息之后（本轮工具循环内）的思考块；更早的由 API 自动忽略，回传它们只会触发签名不匹配
   let lastUser = -1
   messages.forEach((m, i) => m.role === 'user' && (lastUser = i))
   for (const [i, m] of messages.entries()) {
     if (m.role === 'user') {
-      const { text, binaries } = splitAttachments(m)
+      const { text, binaries } = splitAttachments(m, nativePdf)
       if (!binaries.length) {
         out.push({ role: 'user', content: text })
         continue
@@ -224,7 +253,7 @@ async function callAnthropic(req: CallReq): Promise<LLMResult> {
       max_tokens: req.maxTokens,
       ...(budget ? { thinking: { type: 'enabled' as const, budget_tokens: budget } } : {}),
       system: req.system,
-      messages: toAnthropic(req.messages, req.historyThinking),
+      messages: toAnthropic(req.messages, req.historyThinking, req.nativePdf),
       tools: req.tools.length
         ? req.tools.map((t) => ({
             name: t.name,
@@ -259,7 +288,7 @@ async function callAnthropic(req: CallReq): Promise<LLMResult> {
 
 // ---------------- OpenAI 兼容（OpenAI / DeepSeek / 其他） ----------------
 
-function toOpenAI(system: string, messages: ChatMessage[], withReasoning: boolean): OpenAI.ChatCompletionMessageParam[] {
+function toOpenAI(system: string, messages: ChatMessage[], withReasoning: boolean, nativePdf: boolean): OpenAI.ChatCompletionMessageParam[] {
   const out: OpenAI.ChatCompletionMessageParam[] = [{ role: 'system', content: system }]
   // DeepSeek 等思考模型：本轮工具循环中（最后一条用户消息之后）需回传 reasoning_content
   let lastUser = -1
@@ -275,7 +304,7 @@ function toOpenAI(system: string, messages: ChatMessage[], withReasoning: boolea
     if (m.role !== 'tool') flush()
     if (m.role === 'user') {
       // 纯文本时用字符串，兼容不支持多模态数组的接口（如 DeepSeek）
-      const { text, binaries } = splitAttachments(m)
+      const { text, binaries } = splitAttachments(m, nativePdf)
       if (!binaries.length) out.push({ role: 'user', content: text })
       else
         out.push({
@@ -325,7 +354,7 @@ async function callOpenAI(req: CallReq): Promise<LLMResult> {
       ...(req.thinking && req.thinking !== 'off' ? { reasoning_effort: req.thinking } : {}),
       stream: true,
       stream_options: { include_usage: true },
-      messages: toOpenAI(req.system, req.messages, req.historyThinking),
+      messages: toOpenAI(req.system, req.messages, req.historyThinking, req.nativePdf),
       tools: req.tools.length
         ? req.tools.map((t) => ({
             type: 'function' as const,
