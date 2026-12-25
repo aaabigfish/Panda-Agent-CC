@@ -195,6 +195,12 @@ function browserContext(convId: string): string {
   return s.tabs.map((t) => `${t.id === s.activeId ? '[当前] ' : ''}#${t.id} ${t.title} — ${t.url}`).join('\n  ')
 }
 
+/** 标签页有没有变：只看开了哪些页、各自的网址和当前是哪个。标题不算，有的页面标题一直在变（未读数、播放进度） */
+function tabsKey(convId: string): string {
+  const s = getBrowserState(convId)
+  return `${s.activeId}|${s.tabs.map((t) => `${t.id} ${t.url}`).join('|')}`
+}
+
 function systemPrompt(convId: string, base: string, language: Language, allowedDirs: string[], hosts: string[], projectName?: string, memory?: string) {
   const project = projectName
     ? `- 当前项目: ${projectName}，项目主目录: ${allowedDirs[0] ?? '(未设置)'}（用户提到的相对路径、"项目里的文件"默认指这里；执行命令时 cwd 默认用它）\n`
@@ -311,6 +317,8 @@ export async function runAgent(
       return ok
     }
 
+    // 系统提示里的标签页列表是运行开始时的；之后有变化时在工具结果末尾补一句（追加在历史末尾，不改系统提示，缓存前缀不变）
+    let seenTabs = tabsKey(convId)
     const maxSteps = settings.maxSteps > 0 ? settings.maxSteps : Infinity
     for (let step = 0; step < maxSteps; step++) {
       partial = ''
@@ -390,6 +398,12 @@ export async function runAgent(
         } catch (e) {
           isError = true
           content = `错误: ${(e as Error).message}`
+        }
+        const tabs = tabsKey(convId)
+        if (tabs !== seenTabs) {
+          seenTabs = tabs
+          // browser_* 工具自己的结果里已经有它操作的标签页；其他时候的变化（用户在面板里开关、切换了页面，或页面自己跳转了）模型看不到
+          if (!tc.name.startsWith('browser_')) content += `\n\n[内置浏览器的标签页有变化，现在是:\n  ${browserContext(convId)}]`
         }
         await push({ role: 'tool', toolCallId: tc.id, name: tc.name, content, isError, images })
         emit({ type: 'status', text: '' })
