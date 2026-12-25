@@ -1,4 +1,5 @@
 import type { Attachment } from '@shared/types'
+import { decodeText } from './textDecode'
 
 const IMAGE_TYPES: Record<string, string> = {
   png: 'image/png',
@@ -8,14 +9,6 @@ const IMAGE_TYPES: Record<string, string> = {
   webp: 'image/webp',
   bmp: 'image/png' // 经 canvas 转 png
 }
-
-const TEXT_EXTS = new Set(
-  (
-    'md markdown txt log csv tsv json jsonc yaml yml toml ini cfg conf env xml html htm css scss less ' +
-    'js jsx ts tsx mjs cjs vue svelte py rb go rs java kt swift c h cpp hpp cc cs php sh bash zsh ps1 bat cmd ' +
-    'sql graphql proto lua r dart scala sol gitignore dockerfile makefile'
-  ).split(' ')
-)
 
 const MAX_TEXT = 1024 * 1024
 const MAX_PDF = 20 * 1024 * 1024
@@ -69,11 +62,9 @@ export async function readAttachment(file: File): Promise<Attachment> {
     if (file.size > MAX_PDF) throw new Error(`${file.name} 过大（PDF 上限 20MB）`)
     return { name: file.name, kind: 'pdf', mediaType: 'application/pdf', data: toBase64(await file.arrayBuffer()), size: file.size }
   }
-  if (TEXT_EXTS.has(e) || file.type.startsWith('text/') || file.type === 'application/json') {
-    if (file.size > MAX_TEXT) throw new Error(`${file.name} 过大（文本上限 1MB）`)
-    const text = await file.text()
-    if (text.includes('\u0000')) throw new Error(`${file.name} 看起来不是文本文件`)
-    return { name: file.name, kind: 'text', mediaType: file.type || 'text/plain', data: text, size: file.size }
-  }
-  throw new Error(`不支持的文件类型：${file.name}（支持图片、PDF、文本/代码文件）`)
+  // 其余文件不看扩展名，只看内容：能解码成文本的（.jwt / .pem / 无扩展名的配置等）都按文本读取
+  if (file.size > MAX_TEXT) throw new Error(`${file.name} 过大，无法按文本读取（上限 1MB）`)
+  const text = decodeText(await file.arrayBuffer())
+  if (text == null) throw new Error(`${file.name} 不是文本文件，无法读取内容`)
+  return { name: file.name, kind: 'text', mediaType: file.type || 'text/plain', data: text, size: file.size }
 }
