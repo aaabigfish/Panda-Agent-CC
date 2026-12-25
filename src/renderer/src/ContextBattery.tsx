@@ -1,16 +1,28 @@
 import type { ChatMessage } from '@shared/types'
 
 /**
- * 当前上下文的大致 token 数：最近一次模型调用的真实用量 + 之后新增消息的粗估。
- * 与主进程 agent.ts 的 contextSize 同一思路（那边用它决定何时压缩），这里只用于显示，
- * 所以粗估只算正文，不算附件、工具调用参数和压缩摘要；下一次模型回复后就会被真实用量校正。
+ * 粗估一条消息的 token 数。和主进程 agent.ts 的 estimate 是同一套算法（那边用它决定何时压缩），
+ * 两边要一起改；渲染进程不能引用 src/main，所以这里有一份副本。
  */
-function contextTokens(messages: ChatMessage[], from: number): number {
+function estimate(m: ChatMessage): number {
+  let chars = m.content.length
+  let media = 0
+  if (m.role === 'user') for (const a of m.attachments ?? []) a.kind === 'text' ? (chars += a.data.length) : (media += a.kind === 'pdf' ? a.data.length / 400 : 1600)
+  if (m.role === 'assistant') chars += JSON.stringify(m.toolCalls ?? []).length
+  if (m.role === 'tool') media += (m.images?.length ?? 0) * 1600
+  return Math.ceil(chars / 2) + media
+}
+
+/**
+ * 当前上下文的大致 token 数：最近一次模型调用的真实用量 + 之后新增消息的粗估，只看压缩点 from 之后的消息。
+ * 没算压缩摘要本身；刚压缩完时沿用的还是压缩前的用量，下一次模型回复后校正。
+ */
+export function contextTokens(messages: ChatMessage[], from: number): number {
   let later = 0
   for (let i = messages.length - 1; i >= from; i--) {
     const m = messages[i]
     if (m.role === 'assistant' && m.usage) return later + m.usage.inputTokens + m.usage.outputTokens
-    later += Math.ceil(m.content.length / 2)
+    later += estimate(m)
   }
   return later
 }
