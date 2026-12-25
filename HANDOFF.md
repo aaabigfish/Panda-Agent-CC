@@ -196,6 +196,12 @@ panda-agent-cc/
 - 不支持视觉的模型（例如 DeepSeek）收到图片或 PDF 会报错。
 - 主窗口的 `will-navigate` 会拦截 `file:` 跳转，避免把文件拖到非聊天区域时整页被替换。
 
+### 会话长度指示（renderer/src/ContextBattery.tsx）
+
+- 输入框工具栏里的电池图标：填充比例 = 当前上下文 token 数 / 设置里的“上下文上限”（`contextLimit`，达到后自动压缩）。≥70% 变黄，≥90% 变红，悬停显示具体数字。
+- token 数取最近一次模型调用的真实用量，加上之后新增消息的粗估，只统计压缩点之后的消息。粗估和主进程 `agent.ts` 的 `estimate` 是同一套算法（含附件、工具调用参数、截图），渲染进程不能引用 `src/main`，所以 `ContextBattery.tsx` 里有一份副本，两边要一起改。
+- `contextLimit` 为 0（不自动压缩）时不显示。
+
 ### 项目（Project）
 
 - 类型：`Project { id, name, dirs, createdAt }`，`dirs[0]` 为主目录。`Conversation` / `ConversationMeta` 带可选 `projectId`。

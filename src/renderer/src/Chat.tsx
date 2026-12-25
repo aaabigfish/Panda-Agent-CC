@@ -6,6 +6,7 @@ import type { AskRequest, Attachment, BgTask, ChatMessage, Project, Settings, Th
 import AskCard from './AskCard'
 import logo from './assets/logo.svg'
 import { fmtSize, readAttachment } from './attachments'
+import ContextBattery from './ContextBattery'
 import { PlusIcon } from './icons'
 
 const EFFORTS: { value: ThinkingEffort; label: string }[] = [
@@ -465,7 +466,8 @@ export default function Chat({ settings, project, onEditProject, onOpenMemory, o
               }
             }}
           />
-          <div className="flex items-center gap-2">
+          {/* 工具栏放不下时只让模型下拉框变窄：按钮不参与收缩，否则发送按钮会被挤扁 */}
+          <div className="flex items-center gap-2 [&>button]:shrink-0 [&>select]:min-w-0">
             <input
               ref={fileRef}
               type="file"
@@ -530,6 +532,7 @@ export default function Chat({ settings, project, onEditProject, onOpenMemory, o
                 </option>
               ))}
             </select>
+            <ContextBattery messages={messages} compactUpto={compactUpto} limit={settings.contextLimit} />
             <div className="flex-1" />
             {running ? (
               <button
