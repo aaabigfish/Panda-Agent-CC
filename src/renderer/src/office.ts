@@ -64,7 +64,7 @@ class Zip {
     const raw = new Uint8Array(this.buf, start, e.compSize)
     if (e.method === 0) return new TextDecoder().decode(raw)
     if (e.method !== 8) throw new Error('文档使用了不支持的压缩方式')
-    const stream = new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))
+    const stream = new Response(raw).body!.pipeThrough(new DecompressionStream('deflate-raw'))
     return new Response(stream).text()
   }
 
