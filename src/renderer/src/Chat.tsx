@@ -264,11 +264,18 @@ export default function Chat({ settings, project, onEditProject, onOpenMemory, o
 
   const addFiles = async (files: File[]) => {
     setReading((n) => n + 1)
-    const results = await Promise.allSettled(files.map(readAttachment))
+    const errors: string[] = []
+    // 逐个读，读完一个显示一个。整批同时解码的话，几十张照片解码后的位图会一起占着内存（实测可达数 GB）
+    for (const file of files) {
+      try {
+        const attachment = await readAttachment(file)
+        setAtts((a) => [...a, attachment])
+      } catch (e) {
+        errors.push((e as Error).message)
+      }
+    }
     setReading((n) => n - 1)
-    const added = results.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
-    if (added.length) setAtts((a) => [...a, ...added])
-    setAttError(results.flatMap((r) => (r.status === 'rejected' ? [(r.reason as Error).message] : [])).join('\n'))
+    setAttError(errors.join('\n'))
   }
 
   const tasks = useMemo(() => taskInfos(messages), [messages])
