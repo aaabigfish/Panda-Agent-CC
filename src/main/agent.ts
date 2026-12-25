@@ -13,12 +13,21 @@ import { findTool, getTools, isMemoryTool, permissionOf } from './tools'
 import { truncate } from './tools/types'
 import { notifyIfHidden, refreshTray } from './tray'
 
+type UserMessage = Extract<ChatMessage, { role: 'user' }>
+/** 运行期间用户发来、还没写进对话的消息；id 由界面生成，用于撤回 */
+interface Queued {
+  id: string
+  message: UserMessage
+}
+
 interface Run {
   ac: AbortController
   /** 会话已被删除：这次运行不能再把会话文件写回去 */
   deleted: boolean
   /** 用户在运行途中插话的消息，等当前这一步结束后再交给模型 */
-  interjections: { id: string; message: ChatMessage }[]
+  interjections: Queued[]
+  /** 点了停止之后才发来的消息：不是对被停掉的任务的补充，这次运行收尾完用它们接着开始下一次 */
+  afterStop: Queued[]
 }
 const runs = new Map<string, Run>()
 const pendingConfirms = new Map<string, (ok: boolean) => void>()
@@ -35,22 +44,24 @@ export function stopAllAgents() {
 /**
  * 插话：会话正在运行时，把用户的新消息排进队列，模型在当前这一步（含它的工具调用）结束后就能看到。
  * 会话没有在运行时返回 false，调用方应改为正常发送。
- * 已点停止、还在收尾的运行也照收：这时不能另起一次运行，消息会在收尾时写进对话，不会丢。
+ * 已点停止、还在收尾的运行（比如在等一个中断不了的工具返回）也照收，但那是新的指令：收尾完会用它开始下一次运行。
  */
 export function interject(convId: string, id: string, text: string, attachments?: Attachment[]): boolean {
   const run = runs.get(convId)
   if (!run) return false
-  run.interjections.push({ id, message: { role: 'user', content: text, attachments: attachments?.length ? attachments : undefined, interjected: true } })
+  const message: UserMessage = { role: 'user', content: text, attachments: attachments?.length ? attachments : undefined, interjected: true }
+  ;(run.ac.signal.aborted ? run.afterStop : run.interjections).push({ id, message })
   return true
 }
 
-/** 撤回一条还在排队的插话；已经交给模型（或运行已结束）时返回 false */
+/** 撤回一条还在排队的消息；已经交给模型（或运行已结束）时返回 false */
 export function cancelInterjection(convId: string, id: string): boolean {
-  const queue = runs.get(convId)?.interjections
-  const i = queue?.findIndex((q) => q.id === id) ?? -1
-  if (i < 0) return false
-  queue!.splice(i, 1)
-  return true
+  const run = runs.get(convId)
+  for (const queue of run ? [run.interjections, run.afterStop] : []) {
+    const i = queue.findIndex((q) => q.id === id)
+    if (i >= 0) return queue.splice(i, 1).length > 0
+  }
+  return false
 }
 
 export function stopAgent(convId: string) {
@@ -255,15 +266,14 @@ function mcpContext() {
   return list.length ? list.map((s) => `${s.name}（工具前缀 mcp__${s.name.replace(/[^a-zA-Z0-9_-]/g, '_')}__，${s.tools.length} 个工具）`).join('；') : '(无)'
 }
 
-export async function runAgent(
-  win: BrowserWindow,
-  convId: string,
-  projectId: string | undefined,
-  userText: string,
-  attachments?: Attachment[]
-) {
+export function runAgent(win: BrowserWindow, convId: string, projectId: string | undefined, userText: string, attachments?: Attachment[]) {
+  return startRun(win, convId, projectId, [{ role: 'user', content: userText, attachments: attachments?.length ? attachments : undefined }])
+}
+
+/** 一次运行。first：这次要处理的用户消息，通常一条；接着被停掉的运行继续时，是停止之后发来的那几条 */
+async function startRun(win: BrowserWindow, convId: string, projectId: string | undefined, first: UserMessage[]) {
   if (runs.has(convId)) throw new Error('该会话正在运行中')
-  const run: Run = { ac: new AbortController(), deleted: false, interjections: [] }
+  const run: Run = { ac: new AbortController(), deleted: false, interjections: [], afterStop: [] }
   const ac = run.ac
   runs.set(convId, run)
   refreshTray()
@@ -273,7 +283,7 @@ export async function runAgent(
   const conv: Conversation = (await getConversation(convId)) ?? {
     id: convId,
     projectId,
-    title: (userText || attachments?.[0]?.name || '新会话').slice(0, 40).replace(/\s+/g, ' '),
+    title: (first[0].content || first[0].attachments?.[0]?.name || '新会话').slice(0, 40).replace(/\s+/g, ' '),
     createdAt: now,
     updatedAt: now,
     messages: []
@@ -309,9 +319,18 @@ export async function runAgent(
     while (run.interjections.length) await push(run.interjections.shift()!.message)
   }
 
+  /** 这次运行结束后要接着处理的消息（见 Run.afterStop） */
+  let next: UserMessage[] = []
+  /** 运行正常结束或被停止时调用。有后续消息就不发 done：界面保持“运行中”，由下一次运行接手。返回是否真的结束了 */
+  const finish = () => {
+    if (!run.deleted) next = run.afterStop.map((q) => q.message)
+    if (!next.length) emit({ type: 'done' })
+    return !next.length
+  }
+
   let partial = ''
   try {
-    await push({ role: 'user', content: userText, attachments: attachments?.length ? attachments : undefined })
+    for (const m of first) await push(m)
     const provider = settings.providers.find((p) => p.id === settings.activeProviderId)
     if (!provider) throw new Error('未选择 LLM Provider，请在设置中配置')
     // 只有项目会话有记忆；关闭自动记忆后既不注入索引，也不提供 memory_* 工具
@@ -343,6 +362,8 @@ export async function runAgent(
     const maxSteps = settings.maxSteps > 0 ? settings.maxSteps : Infinity
     for (let step = 0; step < maxSteps; step++) {
       partial = ''
+      // 已点停止：不再往下走，省得白做一次压缩和请求（没处理的插话在下面的收尾里写进对话）
+      if (ac.signal.aborted) throw new Error('aborted')
       await takeInterjections()
       if (settings.contextLimit > 0 && contextSize(conv) > settings.contextLimit) await compact()
       let thinkStart = 0
@@ -430,14 +451,13 @@ export async function runAgent(
     }
     // 达到最大步数时还没处理的插话：留在对话里，下次继续时模型能看到
     await takeInterjections()
-    emit({ type: 'done' })
-    notifyIfHidden('任务已结束', conv.title)
+    if (finish()) notifyIfHidden('任务已结束', conv.title)
   } catch (e) {
     if (ac.signal.aborted && partial) await push({ role: 'assistant', content: partial + '\n\n*[已中断]*' })
     // 没来得及处理的插话留在对话里，不丢
     await takeInterjections().catch(() => {})
     if (ac.signal.aborted) {
-      emit({ type: 'done' })
+      finish()
     } else {
       emit({ type: 'error', error: (e as Error).message })
       notifyIfHidden('任务出错', `「${conv.title}」${(e as Error).message}`)
@@ -446,4 +466,5 @@ export async function runAgent(
     runs.delete(convId)
     refreshTray()
   }
+  if (next.length) await startRun(win, convId, projectId, next)
 }
