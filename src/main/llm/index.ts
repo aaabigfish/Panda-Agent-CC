@@ -1,4 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk'
+import { withCache } from './cache'
 import OpenAI from 'openai'
 import { net } from 'electron'
 import type { Attachment, ChatMessage, ImageBlock, ProviderConfig, ThinkingBlock, ThinkingEffort, ToolCall, Usage } from '@shared/types'
@@ -36,6 +37,8 @@ export interface LLMRequest {
   maxTokens: number
   /** 思考强度，默认 off */
   thinking?: ThinkingEffort
+  /** 是否使用 prompt 缓存（仅 Anthropic 接口），默认 true。前缀不会被再次用到的一次性请求（如压缩摘要）应关掉，省掉写缓存的溢价 */
+  cache?: boolean
   signal: AbortSignal
   onText: (delta: string) => void
   onThinking?: (delta: string) => void
@@ -60,10 +63,13 @@ const MAX_RETRIES = 10
 const outputCaps = new Map<string, number>()
 /** 不支持思考参数的模型（从 API 报错中学到） */
 const noThinking = new Set<string>()
+/** 不认识 cache_control 的服务商（第三方兼容接口；从 API 报错中学到），key = providerId */
+const noCache = new Set<string>()
 
 const statusOf = (e: unknown) => (e as { status?: number }).status
 const msgOf = (e: unknown) => (e as Error)?.message ?? String(e)
 const isThinkingError = (e: unknown) => statusOf(e) === 400 && /thinking|reasoning|signature|budget/i.test(msgOf(e))
+const isCacheError = (e: unknown) => statusOf(e) === 400 && /cache_control|cache control/i.test(msgOf(e))
 
 /** 上下文超长（需要压缩后再发） */
 export function isContextOverflow(e: unknown) {
@@ -110,6 +116,10 @@ export async function callLLM(req: LLMRequest): Promise<LLMResult> {
       return await (req.provider.type === 'anthropic' ? callAnthropic(r) : callOpenAI(r))
     } catch (e) {
       if (req.signal.aborted) throw e
+      if (isCacheError(e) && !noCache.has(req.provider.id)) {
+        noCache.add(req.provider.id)
+        continue
+      }
       const cap = parseOutputCap(e, maxTokens)
       if (cap) {
         outputCaps.set(key, cap)
@@ -218,8 +228,9 @@ function thinkingBudget(effort: ThinkingEffort | undefined, maxTokens: number) {
 async function callAnthropic(req: CallReq): Promise<LLMResult> {
   const client = new Anthropic({ apiKey: req.provider.apiKey, baseURL: req.provider.baseURL || undefined, fetch: proxyFetch, maxRetries: 0 })
   const budget = thinkingBudget(req.thinking, req.maxTokens)
+  const cache = req.cache !== false && !noCache.has(req.provider.id)
   const stream = client.messages.stream(
-    {
+    withCache({
       model: req.model,
       max_tokens: req.maxTokens,
       ...(budget ? { thinking: { type: 'enabled' as const, budget_tokens: budget } } : {}),
@@ -232,7 +243,7 @@ async function callAnthropic(req: CallReq): Promise<LLMResult> {
             input_schema: t.schema as Anthropic.Tool.InputSchema
           }))
         : undefined
-    },
+    }, cache),
     { signal: req.signal }
   )
   stream.on('text', req.onText)
