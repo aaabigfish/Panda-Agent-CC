@@ -95,6 +95,20 @@ describe('extractOffice', () => {
       expect(await row('<c r="A1" t="inlineStr"><is><t>a_x000D_b</t></is></c><c r="B1" t="inlineStr"><is><t>c_x005F_x000D_</t></is></c>')).toBe('a b\tc_x000D_')
     })
 
+    it('finds shared strings and styles through the workbook relationships, whatever they are called', async () => {
+      const type = (kind: string) => `Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/${kind}"`
+      const text = await extractOffice(
+        zip({
+          'xl/workbook.xml': `<workbook ${S}><sheets><sheet name="S" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+          'xl/_rels/workbook.xml.rels': `<Relationships ${RELS}><Relationship Id="rId1" ${type('worksheet')} Target="worksheets/sheet1.xml"/><Relationship Id="rId2" ${type('sharedStrings')} Target="strings2.xml"/><Relationship Id="rId3" ${type('styles')} Target="styles2.xml"/></Relationships>`,
+          'xl/strings2.xml': `<sst ${S}><si><t>名称</t></si></sst>`,
+          'xl/styles2.xml': `<styleSheet ${S}><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>`,
+          'xl/worksheets/sheet1.xml': `<worksheet ${S}><sheetData><row><c r="A1" t="s"><v>0</v></c><c r="B1" s="1"><v>45657</v></c></row></sheetData></worksheet>`
+        })
+      )
+      expect(text).toBe('## 工作表：S\n名称\t2024-12-31')
+    })
+
     it('reads workbooks saved as Strict Open XML', async () => {
       const strict = 'xmlns="http://purl.oclc.org/ooxml/spreadsheetml/main" xmlns:r="http://purl.oclc.org/ooxml/officeDocument/relationships"'
       const text = await extractOffice(
@@ -201,7 +215,7 @@ describe('extractOffice', () => {
         'ppt/_rels/presentation.xml.rels': `<Relationships ${RELS}><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Target="slides/slide2.xml"/></Relationships>`,
         'ppt/slides/slide1.xml': slide('文件一'),
         'ppt/slides/slide2.xml': slide('文件二'),
-        'ppt/slides/_rels/slide2.xml.rels': `<Relationships ${RELS}><Relationship Id="rId1" Target="../notesSlides/notesSlide2.xml"/></Relationships>`,
+        'ppt/slides/_rels/slide2.xml.rels': `<Relationships ${RELS}><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/notesSlide" Target="../notesSlides/notesSlide2.xml"/></Relationships>`,
         'ppt/notesSlides/notesSlide2.xml': `<p:notes ${P}><a:p><a:r><a:t>讲稿</a:t></a:r></a:p></p:notes>`
       })
     )

@@ -90,22 +90,30 @@ function normalize(path: string): string {
 /** 某个部件的关系文件：xl/workbook.xml -> xl/_rels/workbook.xml.rels */
 const relsPath = (part: string) => part.replace(/[^/]+$/, '_rels/$&.rels')
 
-/** 解析 .rels：Id -> Target（包内完整路径；Target 相对于 _rels 的上级目录） */
-async function rels(zip: Zip, path: string): Promise<Map<string, string>> {
-  const map = new Map<string, string>()
-  const base = path.slice(0, path.indexOf('_rels/'))
-  const doc = await zip.xml(path)
-  if (!doc) return map
-  for (const r of all(doc, 'Relationship')) {
-    const target = r.getAttribute('Target') ?? ''
-    map.set(r.getAttribute('Id') ?? '', normalize(target.startsWith('/') ? target.slice(1) : base + target))
-  }
-  return map
+/** 一条关系：id、类型（一个 URI，最后一段是 officeDocument、sharedStrings 之类）、目标部件在包内的完整路径 */
+interface Rel {
+  id: string
+  type: string
+  target: string
 }
 
+/** 解析 .rels（Target 相对于 _rels 的上级目录）；文件不存在时返回空列表 */
+async function rels(zip: Zip, path: string): Promise<Rel[]> {
+  const base = path.slice(0, path.indexOf('_rels/'))
+  const doc = await zip.xml(path)
+  return (doc ? all(doc, 'Relationship') : []).map((r) => {
+    const target = r.getAttribute('Target') ?? ''
+    return { id: r.getAttribute('Id') ?? '', type: r.getAttribute('Type') ?? '', target: normalize(target.startsWith('/') ? target.slice(1) : base + target) }
+  })
+}
+const byId = (list: Rel[], id: string) => list.find((r) => r.id === id)?.target
+/** kind：类型 URI 的最后一段 */
+const byType = (list: Rel[], kind: string) => list.find((r) => r.type.endsWith(`/${kind}`))?.target
+
 /** r:id 属性的命名空间：通常的过渡版，和“Strict Open XML”另存出来的 Strict 版 */
-const REL_NS = ['http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'http://purl.oclc.org/ooxml/officeDocument/relationships']
-const relId = (e: Element) => REL_NS.map((ns) => e.getAttributeNS(ns, 'id')).find(Boolean) ?? ''
+const REL_NS = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships'
+const STRICT_REL_NS = 'http://purl.oclc.org/ooxml/officeDocument/relationships'
+const relId = (e: Element) => e.getAttributeNS(REL_NS, 'id') || e.getAttributeNS(STRICT_REL_NS, 'id') || ''
 
 /** 段落列表拼成正文：连续空行压成一行 */
 const joinBlocks = (lines: string[]) => lines.join('\n').replace(/\n{3,}/g, '\n\n').trim()
@@ -183,9 +191,8 @@ async function docxText(zip: Zip, part: string): Promise<string> {
 
 // ---------------- Excel ----------------
 
+/** 内置的日期 / 时间格式。其中没有 46：那是 [h]:mm:ss，累计时长 */
 const BUILTIN_DATE_FMTS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 45, 47, 50, 51, 52, 53, 54, 55, 56, 57, 58])
-/** 内置格式 46 是 [h]:mm:ss */
-const BUILTIN_ELAPSED_FMT = 46
 
 /** 数字单元格按格式分三类：日期 / 时间、累计时长、普通数字（undefined） */
 type NumberKind = 'date' | 'elapsed' | undefined
@@ -193,13 +200,12 @@ type NumberKind = 'date' | 'elapsed' | undefined
 function formatKind(code: string): NumberKind {
   if (/\[(h+|m+|s+)\]/i.test(code)) return 'elapsed'
   // 去掉不是格式指令的部分再看有没有 y m d h s：引号里的文字、[方括号]、\x 转义、_x 占位、*x 填充
-  const bare = code.replace(/"[^"]*"|\[[^\]]*\]|\\.|_.|\*./g, '').replace(/general/gi, '')
-  return /[ymdhs]/i.test(bare) ? 'date' : undefined
+  return /[ymdhs]/i.test(code.replace(/"[^"]*"|\[[^\]]*\]|\\.|_.|\*./g, '')) ? 'date' : undefined
 }
 
 /** 每个单元格样式（cellXfs 下标）属于哪一类 */
-async function xlsxNumberKinds(zip: Zip, dir: string): Promise<NumberKind[]> {
-  const doc = await zip.xml(`${dir}styles.xml`)
+async function xlsxNumberKinds(zip: Zip, stylesPart: string): Promise<NumberKind[]> {
+  const doc = await zip.xml(stylesPart)
   if (!doc) return []
   const custom = new Map<number, string>()
   for (const f of all(doc, 'numFmt')) custom.set(Number(f.getAttribute('numFmtId')), f.getAttribute('formatCode') ?? '')
@@ -209,7 +215,7 @@ async function xlsxNumberKinds(zip: Zip, dir: string): Promise<NumberKind[]> {
     const id = Number(xf.getAttribute('numFmtId') ?? 0)
     const code = custom.get(id)
     if (code !== undefined) return formatKind(code)
-    return id === BUILTIN_ELAPSED_FMT ? 'elapsed' : BUILTIN_DATE_FMTS.has(id) ? 'date' : undefined
+    return id === 46 ? 'elapsed' : BUILTIN_DATE_FMTS.has(id) ? 'date' : undefined
   })
 }
 
@@ -278,18 +284,19 @@ async function xlsxText(zip: Zip, part: string): Promise<string> {
   const wb = await zip.xml(part)
   if (!wb) throw new Error('表格里没有找到工作簿')
   const dir = part.slice(0, part.lastIndexOf('/') + 1)
-  const relMap = await rels(zip, relsPath(part))
-  const sst = await zip.xml(`${dir}sharedStrings.xml`)
+  // 共享字符串、样式也按关系类型找，找不到再用默认名
+  const parts = await rels(zip, relsPath(part))
+  const sst = await zip.xml(byType(parts, 'sharedStrings') ?? `${dir}sharedStrings.xml`)
   const book: Workbook = {
     shared: sst ? all(sst, 'si').map(plainT) : [],
-    kinds: await xlsxNumberKinds(zip, dir),
+    kinds: await xlsxNumberKinds(zip, byType(parts, 'styles') ?? `${dir}styles.xml`),
     date1904: ['1', 'true'].includes(all(wb, 'workbookPr')[0]?.getAttribute('date1904') ?? '')
   }
 
   const out: string[] = []
   let total = 0
   for (const s of all(wb, 'sheet')) {
-    const path = relMap.get(relId(s))
+    const path = byId(parts, relId(s))
     const doc = path ? await zip.xml(path) : null
     if (!doc) continue // 图表工作表等
     const lines: string[] = []
@@ -304,7 +311,7 @@ async function xlsxText(zip: Zip, part: string): Promise<string> {
         if (val && col >= 0) cells[col] = val.replace(/[\t\r\n]+/g, ' ')
       }
       if (!cells.length) continue
-      const line = Array.from(cells, (x) => x ?? '').join('\t')
+      const line = cells.join('\t')
       lines.push(line)
       total += line.length + 1
       if (total > MAX_CHARS) break
@@ -329,8 +336,8 @@ const slideParas = (doc: Document) =>
 /** 幻灯片按演示顺序排列：调整顺序只改演示文稿主部件里的 sldIdLst，不改文件名 */
 async function slideOrder(zip: Zip, part: string): Promise<string[]> {
   const pres = await zip.xml(part)
-  const relMap = await rels(zip, relsPath(part))
-  const listed = (pres ? all(pres, 'sldId') : []).map((s) => relMap.get(relId(s))).filter((p): p is string => !!p && zip.has(p))
+  const parts = await rels(zip, relsPath(part))
+  const listed = (pres ? all(pres, 'sldId') : []).map((s) => byId(parts, relId(s))).filter((p): p is string => !!p && zip.has(p))
   if (listed.length) return listed
   // 清单缺失或损坏时退回按文件编号
   return zip
@@ -349,8 +356,7 @@ async function pptxText(zip: Zip, part: string): Promise<string> {
     const doc = await zip.xml(path)
     const body = doc ? slideParas(doc) : []
     // 演讲者备注
-    const rel = await rels(zip, relsPath(path))
-    const notePath = [...rel.values()].find((t) => /notesSlides\//.test(t))
+    const notePath = byType(await rels(zip, relsPath(path)), 'notesSlide')
     const noteDoc = notePath ? await zip.xml(notePath) : null
     const notes = noteDoc ? slideParas(noteDoc).filter((x) => !/^\d+$/.test(x.trim())) : []
     out.push(`## 幻灯片 ${i + 1}\n${body.join('\n') || '（无文字）'}${notes.length ? `\n\n备注：\n${notes.join('\n')}` : ''}`)
@@ -360,6 +366,9 @@ async function pptxText(zip: Zip, part: string): Promise<string> {
 }
 
 // ---------------- OpenDocument（odt / ods / odp） ----------------
+
+/** 重复的单元格 / 行最多展开这么多份：再多只会撑大上下文 */
+const MAX_REPEAT = 1000
 
 async function odfText(zip: Zip): Promise<string> {
   const doc = await zip.xml('content.xml')
@@ -379,14 +388,22 @@ async function odfText(zip: Zip): Promise<string> {
       })
       .join('')
   /** 重复次数：表格把相邻的相同 / 空单元格、相同的行只存一份，再写上重复几次 */
-  const repeated = (e: Element, attr: string, max: number) => Math.min(Number(e.getAttribute(attr)) || 1, max)
+  const repeats = (e: Element, attr: string) => Number(e.getAttribute(attr)) || 1
+  let total = 0
+  const emit = (line: string) => {
+    out.push(line)
+    total += line.length + 1
+  }
   const walk = (n: Element) => {
     for (const c of n.children) {
+      if (total > MAX_CHARS) return
       // 修订记录里存着已经删掉的内容
       if (c.localName === 'tracked-changes') continue
-      if (c.localName === 'p' || c.localName === 'h') out.push(para(c))
+      if (c.localName === 'p' || c.localName === 'h') emit(para(c))
       else if (c.localName === 'table-row') {
         const cells: string[] = []
+        // 还没写出去的空单元格：后面有内容才补上，行尾的（常常是“一直到最后一列”）直接不要
+        let blanks = 0
         for (const cell of c.children) {
           // covered-table-cell 是被合并单元格盖住的位置，也占一列
           if (cell.localName !== 'table-cell' && cell.localName !== 'covered-table-cell') continue
@@ -394,14 +411,16 @@ async function odfText(zip: Zip): Promise<string> {
             .filter((p) => !p.closest('annotation'))
             .map(para)
             .join(' ')
-          // 空单元格的重复次数可能是“一直到最后一列”（上万）；行尾的空列反正要去掉，不必全部展开
-          const count = repeated(cell, 'table:number-columns-repeated', text ? 1000 : 256)
-          for (let i = 0; i < count; i++) cells.push(text)
+          const count = repeats(cell, 'table:number-columns-repeated')
+          if (!text) blanks += count
+          else {
+            for (; blanks > 0; blanks--) cells.push('')
+            for (let i = Math.min(count, MAX_REPEAT); i > 0; i--) cells.push(text)
+          }
         }
-        while (cells.length && !cells[cells.length - 1]) cells.pop()
         if (!cells.length) continue
         const line = cells.join('\t')
-        for (let i = repeated(c, 'table:number-rows-repeated', 1000); i > 0; i--) out.push(line)
+        for (let i = Math.min(repeats(c, 'table:number-rows-repeated'), MAX_REPEAT); i > 0 && total <= MAX_CHARS; i--) emit(line)
       } else walk(c)
     }
   }
@@ -420,13 +439,11 @@ const OOXML = [
 
 /**
  * 主部件（正文所在的那个 XML）的路径。按规范要从 _rels/.rels 的 officeDocument 关系里找，
- * 不能假定固定文件名（有的生成器写成 word/document2.xml）；没有 .rels 时才用默认名。
+ * 不能假定固定文件名（有的生成器写成 word/document2.xml）；找不到时才用默认名。
  */
 async function mainPart(zip: Zip): Promise<string | undefined> {
-  const doc = await zip.xml('_rels/.rels')
-  const target = doc && all(doc, 'Relationship').find((r) => r.getAttribute('Type')?.endsWith('/officeDocument'))?.getAttribute('Target')
-  const part = target ? normalize(target.replace(/^\//, '')) : OOXML.find((f) => zip.has(f.main))?.main
-  return part && zip.has(part) ? part : undefined
+  const declared = byType(await rels(zip, '_rels/.rels'), 'officeDocument')
+  return [declared, ...OOXML.map((f) => f.main)].find((p) => p && zip.has(p))
 }
 
 export async function extractOffice(buf: ArrayBuffer): Promise<string> {
