@@ -129,7 +129,7 @@ panda-agent-cc/
 
 - `fs_list`：depth 最大 6，最多返回 1000 条；跳过 node_modules、.git、out、dist、.next、target、cache、artifacts。
 - `fs_read`：输出带行号，支持 offset / limit。
-- `fs_edit`：要求 `old_str` 在文件中唯一。
+- `fs_edit`：要求 `old_str` 在文件中唯一。`fs_read` 的输出不带 `\r`，所以 `old_str` 原样找不到而文件是 CRLF 换行时，把 `old_str` 和 `new_str` 的换行换成 CRLF 再找一次。
 - `shell_exec`：
   - 通过 `powershell.exe -NoProfile -NonInteractive` 执行，输出设为 UTF-8
   - 默认超时 120 秒；超时或中断时用 `taskkill /T /F` 结束整个进程树
