@@ -49,6 +49,13 @@ describe('decodeText', () => {
       expect(decodeText(bytes(0x48, 0x65, 0x20, 0x73, 0x61, 0x69, 0x64, 0x20, 0xe2, 0x80))).toBe('He said ')
     })
 
+    it('does not take a lone high byte at the edge of a single-byte file for half a character', () => {
+      // “£100,total”, “menu: café” and “© 2024 Foo” in windows-1252
+      expect(decodeText(bytes(0xa3, 0x31, 0x30, 0x30, 0x2c, 0x74, 0x6f, 0x74, 0x61, 0x6c))).toBe('£100,total')
+      expect(decodeText(bytes(0x6d, 0x65, 0x6e, 0x75, 0x3a, 0x20, 0x63, 0x61, 0x66, 0xe9))).toBe('menu: café')
+      expect(decodeText(bytes(0xa9, 0x20, 0x32, 0x30, 0x32, 0x34, 0x20, 0x46, 0x6f, 0x6f))).toBe('© 2024 Foo')
+    })
+
     it('keeps the text when one stray byte sits in the middle', () => {
       const whole = utf8(log)
       // between the first and the second line, so no character is split

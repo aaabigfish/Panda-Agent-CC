@@ -15,51 +15,39 @@ export function decodeText(buf: ArrayBuffer): string | null {
 function decode(b: Uint8Array): string | null {
   if (b[0] === 0xff && b[1] === 0xfe) return strict('utf-16le', b)
   if (b[0] === 0xfe && b[1] === 0xff) return strict('utf-16be', b)
-  return (
-    strict('utf-8', trimPartialUtf8(b)) ??
-    mostlyUtf8(b) ??
-    (looksSingleByte(b) ? null : strict('gb18030', b)) ??
-    new TextDecoder('windows-1252').decode(b)
-  )
+  return strict('utf-8', b) ?? damagedUtf8(b) ?? (looksSingleByte(b) ? null : strict('gb18030', b)) ?? new TextDecoder('windows-1252').decode(b)
 }
 
-/** 严格解码：有一个字节不合法就返回 null */
-function strict(encoding: string, b: Uint8Array): string | null {
+/** 严格解码：有一个字节不合法就返回 null。stream 为 true 时末尾没写完的字符不算错，直接丢掉 */
+function strict(encoding: string, b: Uint8Array, stream = false): string | null {
   try {
-    return new TextDecoder(encoding, { fatal: true }).decode(b)
+    return new TextDecoder(encoding, { fatal: true }).decode(b, { stream })
   } catch {
     return null
   }
 }
 
 /**
- * 去掉开头落单的续字节和末尾没写完的字符。
- * 按字节数截出来的 UTF-8 文件（tail -c、按大小轮转的日志）常常正好切在一个字中间，
+ * 不完全合法、但看得出是 UTF-8 的文件。两种常见情况：
+ * - 按字节数截出来的（tail -c、按大小轮转的日志），头尾正好切在一个字中间；
+ * - 中间夹了少量坏字节（比如混进一行别的编码的输出）。
  * 不处理的话整份文件会因为这一两个字节被当成别的编码，全部变成乱码。
  */
-function trimPartialUtf8(b: Uint8Array): Uint8Array {
-  const isContinuation = (c: number) => (c & 0xc0) === 0x80
+function damagedUtf8(b: Uint8Array): string | null {
+  // 开头落单的续字节（前半个字被切掉了）跳过；末尾没写完的字符由解码器丢掉
   let start = 0
-  while (start < 3 && start < b.length && isContinuation(b[start])) start++
-  let end = b.length
-  // 从末尾往回找最后一个首字节，看它声明的长度有没有凑齐
-  for (let n = 1; n <= 4 && n <= b.length - start; n++) {
-    const c = b[b.length - n]
-    if (isContinuation(c)) continue
-    const need = c >= 0xf0 ? 4 : c >= 0xe0 ? 3 : c >= 0xc0 ? 2 : 1
-    if (need > n) end = b.length - n
-    break
+  while (start < 3 && start < b.length && (b[start] & 0xc0) === 0x80) start++
+  const body = b.subarray(start)
+  const cut = strict('utf-8', body, true)
+  if (cut !== null) {
+    // 西欧单字节编码的文件也可能恰好在开头 / 结尾有一个高位字节（£100、café），不能当成半个字删掉。
+    // 所以要有它确实是 UTF-8 的证据：正文里有多字节字符，或者某一头被切掉的是多字节字符里的两三个字节
+    // （正文全是 ASCII 时，字节数减字符数就是末尾丢掉的字节数）
+    return /[^\x00-\x7f]/.test(cut) || start >= 2 || body.length - cut.length >= 2 ? cut : null
   }
-  return b.subarray(start, end)
-}
-
-/**
- * 夹了少量坏字节的 UTF-8（比如日志里混进一行别的编码的输出）：
- * 非 ASCII 字符绝大部分都合法时仍按 UTF-8 读，坏的地方显示为 �，好过整份换一种编码变成乱码。
- * 真正的 GBK 文本按 UTF-8 解几乎全是坏字节，过不了这一关。
- */
-function mostlyUtf8(b: Uint8Array): string | null {
-  const text = new TextDecoder('utf-8').decode(b)
+  // 中间有坏字节：非 ASCII 字符绝大部分都合法时仍按 UTF-8 读，坏的地方显示为 �。
+  // 真正的 GBK 文本按 UTF-8 解几乎全是坏字节，过不了这一关
+  const text = new TextDecoder('utf-8').decode(body, { stream: true })
   let good = 0
   let bad = 0
   for (let i = 0; i < text.length; i++) {
