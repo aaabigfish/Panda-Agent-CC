@@ -53,6 +53,10 @@ export interface Api {
   /** 同时删除项目下所有会话和记忆 */
   deleteProject(id: string): Promise<void>
   send(convId: string, projectId: string | undefined, text: string, attachments?: Attachment[]): Promise<void>
+  /** 会话运行中插话（id 由调用方生成，用于撤回）；返回 false 表示会话已不在运行，应改用 send */
+  interject(convId: string, id: string, text: string, attachments?: Attachment[]): Promise<boolean>
+  /** 撤回还在排队的插话；返回 false 表示已经交给模型 */
+  cancelInterjection(convId: string, id: string): Promise<boolean>
   stop(convId: string): Promise<void>
   confirm(requestId: string, ok: boolean): Promise<void>
   /** 回答 ask_user 工具的提问；null 表示跳过 */

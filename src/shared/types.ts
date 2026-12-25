@@ -111,7 +111,8 @@ export interface Attachment {
 
 /** ts: 消息产生时间（毫秒时间戳），旧消息可能没有 */
 export type ChatMessage =
-  | { role: 'user'; content: string; attachments?: Attachment[]; ts?: number }
+  /** interjected: 任务执行途中用户插话补充的消息 */
+  | { role: 'user'; content: string; attachments?: Attachment[]; interjected?: boolean; ts?: number }
   | { role: 'assistant'; content: string; thinking?: ThinkingBlock[]; thinkingMs?: number; toolCalls?: ToolCall[]; usage?: Usage; ts?: number }
   | { role: 'tool'; toolCallId: string; name: string; content: string; isError?: boolean; images?: ImageBlock[]; ts?: number }
 
@@ -212,7 +213,8 @@ export type ConversationPatch = Partial<Pick<Conversation, 'title' | 'pinned' | 
 export type AgentEvent =
   | { type: 'text'; delta: string }
   | { type: 'thinking'; delta: string }
-  | { type: 'message'; message: ChatMessage }
+  /** queuedId：这条消息之前在运行期间排过队（插话，或停止之后发来）时，它排队用的 id；界面据此去掉“排队中”的提示 */
+  | { type: 'message'; message: ChatMessage; queuedId?: string }
   | { type: 'done' }
   | { type: 'error'; error: string }
   /** 重试 / 压缩等进度提示；resetStream 表示丢弃已流式输出的半截内容 */
