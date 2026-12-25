@@ -134,7 +134,7 @@ panda-agent-cc/
   - 通过 `powershell.exe -NoProfile -NonInteractive` 执行，输出设为 UTF-8
   - 默认超时 120 秒；超时或中断时用 `taskkill /T /F` 结束整个进程树
 - `ssh_exec`：默认超时 300 秒；连接池按主机 id 复用连接；`findHost` 可按 name、id 或 host 匹配。
-- 工具输出超过 30000 字符时截断，保留首尾。
+- 工具输出超过 30000 字符时截断，保留首尾。`shell_exec` / `ssh_exec` 用 `OutputBuffer` 边收边截，内存里最多留约 75000 字符；超时说明固定放在输出最后。
 
 ### 内置浏览器（src/main/browser.ts + tools/browser.ts）
 

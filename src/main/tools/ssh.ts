@@ -2,7 +2,7 @@ import { Client, type ConnectConfig, type SFTPWrapper } from 'ssh2'
 import { promises as fs } from 'fs'
 import type { Settings, SshHost } from '@shared/types'
 import { checkPath } from './fs'
-import { truncate, type ToolDef } from './types'
+import { OutputBuffer, type ToolDef } from './types'
 
 const pool = new Map<string, Promise<Client>>()
 
@@ -77,17 +77,18 @@ export const sshTools: ToolDef[] = [
       return new Promise((resolve, reject) => {
         c.exec(command, (err, stream) => {
           if (err) return reject(err)
-          let out = ''
+          const out = new OutputBuffer()
+          let note = ''
           const timer = setTimeout(() => {
-            out += `\n[超时 ${timeout}s，已关闭通道]`
+            note = `\n[超时 ${timeout}s，已关闭通道]`
             stream.close()
           }, timeout * 1000)
           signal.addEventListener('abort', () => stream.close(), { once: true })
-          stream.on('data', (d: Buffer) => (out += d.toString('utf8')))
-          stream.stderr.on('data', (d: Buffer) => (out += d.toString('utf8')))
+          stream.on('data', (d: Buffer) => out.push(d.toString('utf8')))
+          stream.stderr.on('data', (d: Buffer) => out.push(d.toString('utf8')))
           stream.on('close', (code: number | null) => {
             clearTimeout(timer)
-            resolve(truncate(`exit code: ${code}\n${out}`))
+            resolve(`exit code: ${code}\n${out}${note}`)
           })
         })
       })
