@@ -45,7 +45,7 @@ export default function ContextBattery({ messages, compactUpto, limit }: { messa
   const color = ratio >= 0.9 ? 'text-danger' : ratio >= 0.7 ? 'text-warning' : 'text-mute'
   return (
     <div
-      className={`h-8 px-1.5 flex items-center gap-1 text-xs tabular-nums ${color}`}
+      className={`h-8 px-1.5 shrink-0 flex items-center gap-1 text-xs tabular-nums ${color}`}
       title={`会话长度：约 ${fmtK(used)} / ${fmtK(limit)} tokens（${pct}%）\n用满后会自动把较早的对话压缩成摘要`}
     >
       <svg width="22" height="12" viewBox="0 0 22 12" fill="none" aria-hidden>
