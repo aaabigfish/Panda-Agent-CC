@@ -24,6 +24,8 @@ const api = {
   deleteProject: (id: string) => ipcRenderer.invoke('project:delete', id),
   send: (convId: string, projectId: string | undefined, text: string, attachments?: Attachment[]) =>
     ipcRenderer.invoke('agent:send', convId, projectId, text, attachments),
+  interject: (convId: string, text: string, attachments?: Attachment[]): Promise<boolean> =>
+    ipcRenderer.invoke('agent:interject', convId, text, attachments),
   stop: (convId: string) => ipcRenderer.invoke('agent:stop', convId),
   confirm: (requestId: string, ok: boolean) => ipcRenderer.invoke('agent:confirm-response', requestId, ok),
   answer: (requestId: string, answer: AskAnswer) => ipcRenderer.invoke('agent:ask-response', requestId, answer),

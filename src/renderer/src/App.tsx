@@ -28,6 +28,8 @@ export default function App() {
   const [compactUpto, setCompactUpto] = useState(0)
   const [running, setRunning] = useState<Set<string>>(new Set())
   const [error, setError] = useState('')
+  // 已插话、还没交给模型的消息（按会话）
+  const [queued, setQueued] = useState<Record<string, string[]>>({})
   const [confirms, setConfirms] = useState<{ convId: string; req: ConfirmRequest }[]>([])
   const [asks, setAsks] = useState<{ convId: string; req: AskRequest }[]>([])
   const [showSettings, setShowSettings] = useState(false)
@@ -96,6 +98,7 @@ export default function App() {
           setThinking((s) => s + e.delta)
         }
       } else if (e.type === 'message') {
+        if (e.message.role === 'user' && e.message.interjected) setQueued((q) => ({ ...q, [convId]: q[convId]?.slice(1) ?? [] }))
         if (isActive) {
           setMessages((m) => [...m, e.message])
           if (e.message.role === 'assistant') {
@@ -118,6 +121,7 @@ export default function App() {
         }
       } else {
         if (isActive) setStatus('')
+        setQueued((q) => ({ ...q, [convId]: [] }))
         setRunning((r) => {
           const n = new Set(r)
           n.delete(convId)
@@ -160,6 +164,12 @@ export default function App() {
   }
 
   const send = async (text: string, attachments: Attachment[]) => {
+    // 会话正在运行：插话，排队等当前这一步结束。恰好刚结束（返回 false）则照常发送
+    if (activeId && running.has(activeId) && (await window.api.interject(activeId, text, attachments))) {
+      const label = text || attachments.map((a) => a.name).join('、')
+      setQueued((q) => ({ ...q, [activeId]: [...(q[activeId] ?? []), label] }))
+      return
+    }
     let id = activeId
     if (!id) {
       id = draftId
@@ -545,6 +555,7 @@ export default function App() {
         running={!!activeId && running.has(activeId)}
         error={error}
         onSend={send}
+        queued={(activeId && queued[activeId]) || []}
         onStop={() => activeId && window.api.stop(activeId)}
         browserOpen={browserOpen && panelTab === 'browser'}
         onToggleBrowser={() => togglePanel('browser')}

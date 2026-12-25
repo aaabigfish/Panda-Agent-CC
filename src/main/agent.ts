@@ -17,6 +17,8 @@ interface Run {
   ac: AbortController
   /** 会话已被删除：这次运行不能再把会话文件写回去 */
   deleted: boolean
+  /** 用户在运行途中插话的消息，等当前这一步结束后再交给模型 */
+  interjections: ChatMessage[]
 }
 const runs = new Map<string, Run>()
 const pendingConfirms = new Map<string, (ok: boolean) => void>()
@@ -28,6 +30,18 @@ export const runningCount = () => runs.size
 /** 退出应用时调用：结束正在执行的命令，避免留下孤儿进程 */
 export function stopAllAgents() {
   for (const r of runs.values()) r.ac.abort()
+}
+
+/**
+ * 插话：会话正在运行时，把用户的新消息排进队列，模型在当前这一步（含它的工具调用）结束后就能看到。
+ * 会话没有在运行时返回 false，调用方应改为正常发送。
+ * 已点停止、还在收尾的运行也照收：这时不能另起一次运行，消息会在收尾时写进对话，不会丢。
+ */
+export function interject(convId: string, text: string, attachments?: Attachment[]): boolean {
+  const run = runs.get(convId)
+  if (!run) return false
+  run.interjections.push({ role: 'user', content: text, attachments: attachments?.length ? attachments : undefined, interjected: true })
+  return true
 }
 
 export function stopAgent(convId: string) {
@@ -240,7 +254,7 @@ export async function runAgent(
   attachments?: Attachment[]
 ) {
   if (runs.has(convId)) throw new Error('该会话正在运行中')
-  const run: Run = { ac: new AbortController(), deleted: false }
+  const run: Run = { ac: new AbortController(), deleted: false, interjections: [] }
   const ac = run.ac
   runs.set(convId, run)
   refreshTray()
@@ -280,6 +294,12 @@ export async function runAgent(
     await save()
   }
 
+  /** 把排队的插话写进对话。只能在一步结束后调用：用户消息不能夹在工具调用和它的结果之间 */
+  const takeInterjections = async () => {
+    // 逐条取：写盘期间新到的插话也能在这一轮带上
+    while (run.interjections.length) await push(run.interjections.shift()!)
+  }
+
   let partial = ''
   try {
     await push({ role: 'user', content: userText, attachments: attachments?.length ? attachments : undefined })
@@ -314,6 +334,7 @@ export async function runAgent(
     const maxSteps = settings.maxSteps > 0 ? settings.maxSteps : Infinity
     for (let step = 0; step < maxSteps; step++) {
       partial = ''
+      await takeInterjections()
       if (settings.contextLimit > 0 && contextSize(conv) > settings.contextLimit) await compact()
       let thinkStart = 0
       let thinkEnd = 0
@@ -351,7 +372,8 @@ export async function runAgent(
         toolCalls: res.toolCalls.length ? res.toolCalls : undefined,
         usage: res.usage
       })
-      if (!res.toolCalls.length) break
+      // 模型说完了就结束；但用户在它说话时插了话的话，接着回应
+      if (!res.toolCalls.length && !run.interjections.length) break
 
       for (const [i, tc] of res.toolCalls.entries()) {
         if (ac.signal.aborted) throw new Error('aborted')
@@ -397,11 +419,15 @@ export async function runAgent(
       if (step === maxSteps - 1)
         emit({ type: 'error', error: `已达到最大步数 ${maxSteps}，已暂停。发送"继续"可接着执行，或在设置里调大/设为 0 不限` })
     }
+    // 达到最大步数时还没处理的插话：留在对话里，下次继续时模型能看到
+    await takeInterjections()
     emit({ type: 'done' })
     notifyIfHidden('任务已结束', conv.title)
   } catch (e) {
+    if (ac.signal.aborted && partial) await push({ role: 'assistant', content: partial + '\n\n*[已中断]*' })
+    // 没来得及处理的插话留在对话里，不丢
+    await takeInterjections().catch(() => {})
     if (ac.signal.aborted) {
-      if (partial) await push({ role: 'assistant', content: partial + '\n\n*[已中断]*' })
       emit({ type: 'done' })
     } else {
       emit({ type: 'error', error: (e as Error).message })

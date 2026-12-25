@@ -3,7 +3,7 @@ import { spawn } from 'child_process'
 import { join } from 'path'
 import { APP_NAME, OLD_APP_NAME } from '@shared/brand'
 import type { Attachment, ConversationPatch, MemoryInput, Project, ProviderConfig, Rect, Settings } from '@shared/types'
-import { discardAgent, resolveConfirm, runAgent, runningCount, stopAgent, stopAllAgents } from './agent'
+import { discardAgent, interject, resolveConfirm, runAgent, runningCount, stopAgent, stopAllAgents } from './agent'
 import * as browser from './browser'
 import { stopDriver } from './computer'
 import { listModels } from './llm'
@@ -154,6 +154,7 @@ function registerIpc() {
         win?.webContents.send('agent:event', convId, { type: 'error', error: String(err.message ?? err) })
       )
   })
+  ipcMain.handle('agent:interject', (_e, convId: string, text: string, attachments?: Attachment[]) => interject(convId, text, attachments))
   ipcMain.handle('agent:stop', (_e, convId: string) => stopAgent(convId))
   ipcMain.handle('agent:confirm-response', (_e, requestId: string, ok: boolean) => resolveConfirm(requestId, ok))
   ipcMain.handle('agent:ask-response', (_e, requestId: string, answer: AskAnswer) => resolveAsk(requestId, answer))
