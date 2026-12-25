@@ -98,7 +98,7 @@ export default function App() {
           setThinking((s) => s + e.delta)
         }
       } else if (e.type === 'message') {
-        if (e.message.role === 'user' && e.message.interjected) setQueued((q) => ({ ...q, [convId]: q[convId]?.slice(1) ?? [] }))
+        if (e.queuedId) setQueued((q) => ({ ...q, [convId]: (q[convId] ?? []).filter((x) => x.id !== e.queuedId) }))
         if (isActive) {
           setMessages((m) => [...m, e.message])
           if (e.message.role === 'assistant') {

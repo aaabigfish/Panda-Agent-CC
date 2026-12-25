@@ -14,10 +14,15 @@ import { truncate } from './tools/types'
 import { notifyIfHidden, refreshTray } from './tray'
 
 type UserMessage = Extract<ChatMessage, { role: 'user' }>
-/** 运行期间用户发来、还没写进对话的消息；id 由界面生成，用于撤回 */
+const userMessage = (text: string, attachments?: Attachment[]): UserMessage => ({ role: 'user', content: text, attachments: attachments?.length ? attachments : undefined })
+
+/**
+ * 等着写进对话的用户消息。运行期间发来的带 id（界面生成）：用来撤回，写进对话时随 message 事件带回去，
+ * 界面据此去掉“排队中”的提示。直接发送、没排过队的消息没有 id。
+ */
 interface Queued {
-  id: string
   message: UserMessage
+  id?: string
 }
 
 interface Run {
@@ -49,17 +54,20 @@ export function stopAllAgents() {
 export function interject(convId: string, id: string, text: string, attachments?: Attachment[]): boolean {
   const run = runs.get(convId)
   if (!run) return false
-  const message: UserMessage = { role: 'user', content: text, attachments: attachments?.length ? attachments : undefined, interjected: true }
-  ;(run.ac.signal.aborted ? run.afterStop : run.interjections).push({ id, message })
+  if (run.ac.signal.aborted) run.afterStop.push({ id, message: userMessage(text, attachments) })
+  else run.interjections.push({ id, message: { ...userMessage(text, attachments), interjected: true } })
   return true
 }
 
 /** 撤回一条还在排队的消息；已经交给模型（或运行已结束）时返回 false */
 export function cancelInterjection(convId: string, id: string): boolean {
   const run = runs.get(convId)
-  for (const queue of run ? [run.interjections, run.afterStop] : []) {
+  if (!run) return false
+  for (const queue of [run.interjections, run.afterStop]) {
     const i = queue.findIndex((q) => q.id === id)
-    if (i >= 0) return queue.splice(i, 1).length > 0
+    if (i < 0) continue
+    queue.splice(i, 1)
+    return true
   }
   return false
 }
@@ -266,12 +274,18 @@ function mcpContext() {
   return list.length ? list.map((s) => `${s.name}（工具前缀 mcp__${s.name.replace(/[^a-zA-Z0-9_-]/g, '_')}__，${s.tools.length} 个工具）`).join('；') : '(无)'
 }
 
-export function runAgent(win: BrowserWindow, convId: string, projectId: string | undefined, userText: string, attachments?: Attachment[]) {
-  return startRun(win, convId, projectId, [{ role: 'user', content: userText, attachments: attachments?.length ? attachments : undefined }])
+export async function runAgent(win: BrowserWindow, convId: string, projectId: string | undefined, userText: string, attachments?: Attachment[]) {
+  // 运行被停掉之后用户又发了消息的话，收尾完接着处理它们，直到没有后续。
+  // 上一次运行整个结束（它占的内存可以释放）之后才开始下一次；中间只隔着微任务，别的请求插不进来
+  let pending: Queued[] = [{ message: userMessage(userText, attachments) }]
+  while (pending.length) pending = await startRun(win, convId, projectId, pending)
 }
 
-/** 一次运行。first：这次要处理的用户消息，通常一条；接着被停掉的运行继续时，是停止之后发来的那几条 */
-async function startRun(win: BrowserWindow, convId: string, projectId: string | undefined, first: UserMessage[]) {
+/**
+ * 一次运行。first：这次要处理的用户消息，通常一条；接着被停掉的运行继续时，是停止之后发来的那几条。
+ * 返回这次运行结束后还要接着处理的消息（见 Run.afterStop）。
+ */
+async function startRun(win: BrowserWindow, convId: string, projectId: string | undefined, first: Queued[]): Promise<Queued[]> {
   if (runs.has(convId)) throw new Error('该会话正在运行中')
   const run: Run = { ac: new AbortController(), deleted: false, interjections: [], afterStop: [] }
   const ac = run.ac
@@ -283,7 +297,7 @@ async function startRun(win: BrowserWindow, convId: string, projectId: string | 
   const conv: Conversation = (await getConversation(convId)) ?? {
     id: convId,
     projectId,
-    title: (first[0].content || first[0].attachments?.[0]?.name || '新会话').slice(0, 40).replace(/\s+/g, ' '),
+    title: (first[0].message.content || first[0].message.attachments?.[0]?.name || '新会话').slice(0, 40).replace(/\s+/g, ' '),
     createdAt: now,
     updatedAt: now,
     messages: []
@@ -305,32 +319,35 @@ async function startRun(win: BrowserWindow, convId: string, projectId: string | 
     // 删除可能正好发生在这次写盘的途中，这时文件会被写回来，补删一次
     if (run.deleted) await deleteConversation(convId)
   }
-  const push = async (m: ChatMessage) => {
+  /** queuedId：这条消息排过队时，它在队列里的 id（见 Queued） */
+  const push = async (m: ChatMessage, queuedId?: string) => {
     m.ts = Date.now()
     conv.messages.push(m)
     conv.updatedAt = Date.now()
-    emit({ type: 'message', message: m })
+    emit({ type: 'message', message: m, queuedId })
     await save()
   }
+  const pushQueued = (q: Queued) => push(q.message, q.id)
 
   /** 把排队的插话写进对话。只能在一步结束后调用：用户消息不能夹在工具调用和它的结果之间 */
   const takeInterjections = async () => {
     // 逐条取：写盘期间新到的插话也能在这一轮带上
-    while (run.interjections.length) await push(run.interjections.shift()!.message)
+    while (run.interjections.length) await pushQueued(run.interjections.shift()!)
   }
 
-  /** 这次运行结束后要接着处理的消息（见 Run.afterStop） */
-  let next: UserMessage[] = []
-  /** 运行正常结束或被停止时调用。有后续消息就不发 done：界面保持“运行中”，由下一次运行接手。返回是否真的结束了 */
-  const finish = () => {
-    if (!run.deleted) next = run.afterStop.map((q) => q.message)
+  /**
+   * 运行正常结束或被停止时调用，返回接下来要处理的消息（见 Run.afterStop）。
+   * 有后续消息就不发 done：界面保持“运行中”，由下一次运行接手。
+   */
+  const end = (): Queued[] => {
+    const next = run.deleted ? [] : run.afterStop
     if (!next.length) emit({ type: 'done' })
-    return !next.length
+    return next
   }
 
   let partial = ''
   try {
-    for (const m of first) await push(m)
+    for (const q of first) await pushQueued(q)
     const provider = settings.providers.find((p) => p.id === settings.activeProviderId)
     if (!provider) throw new Error('未选择 LLM Provider，请在设置中配置')
     // 只有项目会话有记忆；关闭自动记忆后既不注入索引，也不提供 memory_* 工具
@@ -451,20 +468,19 @@ async function startRun(win: BrowserWindow, convId: string, projectId: string | 
     }
     // 达到最大步数时还没处理的插话：留在对话里，下次继续时模型能看到
     await takeInterjections()
-    if (finish()) notifyIfHidden('任务已结束', conv.title)
+    const next = end()
+    if (!next.length) notifyIfHidden('任务已结束', conv.title)
+    return next
   } catch (e) {
     if (ac.signal.aborted && partial) await push({ role: 'assistant', content: partial + '\n\n*[已中断]*' })
     // 没来得及处理的插话留在对话里，不丢
     await takeInterjections().catch(() => {})
-    if (ac.signal.aborted) {
-      finish()
-    } else {
-      emit({ type: 'error', error: (e as Error).message })
-      notifyIfHidden('任务出错', `「${conv.title}」${(e as Error).message}`)
-    }
+    if (ac.signal.aborted) return end()
+    emit({ type: 'error', error: (e as Error).message })
+    notifyIfHidden('任务出错', `「${conv.title}」${(e as Error).message}`)
+    return []
   } finally {
     runs.delete(convId)
     refreshTray()
   }
-  if (next.length) await startRun(win, convId, projectId, next)
 }

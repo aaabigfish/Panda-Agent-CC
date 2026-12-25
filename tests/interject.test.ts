@@ -55,7 +55,7 @@ function deferred<T = void>() {
 }
 const usage = { inputTokens: 1, outputTokens: 1 }
 const say = (content: string) => ({ content, toolCalls: [], usage })
-const callSlow = () => ({ content: '', toolCalls: [{ id: `t${Math.random()}`, name: 'slow', args: {} }], usage })
+const callSlow = () => ({ content: '', toolCalls: [{ id: 't1', name: 'slow', args: {} }], usage })
 /** 一条消息的简写：角色:内容，插话加 * */
 const brief = (m: ChatMessage) => `${m.role}${m.role === 'user' && m.interjected ? '*' : ''}:${m.content}`
 
@@ -66,6 +66,20 @@ let replies: (() => unknown)[]
 const win = { isDestroyed: () => false, webContents: { send: (_channel: string, _convId: string, e: AgentEvent) => events.push(e) } } as never
 const conversation = () => (h.disk.get('c') as { messages: ChatMessage[] }).messages.map(brief)
 const count = (type: AgentEvent['type']) => events.filter((e) => e.type === type).length
+/** 写进对话时带着排队 id 的消息：界面靠它去掉“排队中”的提示 */
+const dequeued = () => events.flatMap((e) => (e.type === 'message' && e.queuedId ? [`${e.queuedId}:${e.message.content}`] : []))
+
+/** 一个不理会中止信号的工具：开始后一直等到 release，点了停止运行也得等它返回才能收尾 */
+function stuckTool() {
+  const started = deferred()
+  const release = deferred()
+  h.tool = async () => {
+    started.resolve()
+    await release.promise
+    return 'tool done'
+  }
+  return { started, release }
+}
 
 beforeEach(() => {
   h.disk.clear()
@@ -81,13 +95,7 @@ beforeEach(() => {
 
 describe('interjections', () => {
   it('reach the model after the tool results of the step that was running', async () => {
-    const started = deferred()
-    const release = deferred()
-    h.tool = async () => {
-      started.resolve()
-      await release.promise
-      return 'tool done'
-    }
+    const { started, release } = stuckTool()
     replies = [callSlow, () => say('好的，改了')]
     const run = runAgent(win, 'c', undefined, '开始')
     await started.promise
@@ -96,6 +104,7 @@ describe('interjections', () => {
     await run
     expect(requests[1]).toEqual(['user:开始', 'assistant:', 'tool:tool done', 'user*:改成 B 方案'])
     expect(conversation()).toEqual([...requests[1], 'assistant:好的，改了'])
+    expect(dequeued()).toEqual(['i1:改成 B 方案'])
     expect(count('done')).toBe(1)
   })
 
@@ -120,13 +129,7 @@ describe('interjections', () => {
   })
 
   it('can be withdrawn until the model has them', async () => {
-    const started = deferred()
-    const release = deferred()
-    h.tool = async () => {
-      started.resolve()
-      await release.promise
-      return 'tool done'
-    }
+    const { started, release } = stuckTool()
     replies = [callSlow, () => say('ok')]
     const run = runAgent(win, 'c', undefined, '开始')
     await started.promise
@@ -146,18 +149,6 @@ describe('interjections', () => {
 })
 
 describe('stopping', () => {
-  /** 一个不理会中止信号的工具：点了停止之后运行还要等它返回才能收尾 */
-  const stuckTool = () => {
-    const started = deferred()
-    const release = deferred()
-    h.tool = async () => {
-      started.resolve()
-      await release.promise
-      return 'tool done'
-    }
-    return { started, release }
-  }
-
   it('keeps interjections queued before Stop in the conversation, unanswered', async () => {
     const { started, release } = stuckTool()
     replies = [callSlow]
@@ -184,8 +175,10 @@ describe('stopping', () => {
     expect(requests).toHaveLength(1)
     release.resolve()
     await run
-    expect(requests[1]).toEqual(['user:开始', 'assistant:', 'tool:tool done', 'user*:别删了，改成备份'])
+    // 这是一条新的指令，不标成插话
+    expect(requests[1]).toEqual(['user:开始', 'assistant:', 'tool:tool done', 'user:别删了，改成备份'])
     expect(conversation()).toEqual([...requests[1], 'assistant:按新指令做了'])
+    expect(dequeued()).toEqual(['i1:别删了，改成备份'])
     // 两次运行之间没有 done：界面一直是运行中
     expect(count('done')).toBe(1)
     expect(events.at(-1)).toEqual({ type: 'done' })
