@@ -194,6 +194,7 @@ panda-agent-cc/
   - PDF：上传时用 pdfjs-dist 提取文字层存到 `Attachment.text`（`pdf.ts`，按需加载；平均每页不足 20 字的视为扫描件，不带 `text`）。只有官方接口（baseURL 为空或域名是 anthropic.com / openai.com，见 `supportsNativePdf`）才发原生文件块（`document` / `{type:'file'}`）；第三方中转和兼容接口多数不认识文件块、只能看到文件名，所以改发提取出的文字。扫描件仍发原生文件块。
   - 消息里没有二进制附件时，content 仍是纯字符串，以兼容 DeepSeek 等模型。
 - 不支持视觉的模型（例如 DeepSeek）收到图片或扫描件 PDF 会报错。
+- 上下文压缩时，文本附件和 PDF 的文字层（首尾截断）会一并交给摘要模型，否则压缩后模型只剩文件名。
 - 主窗口的 `will-navigate` 会拦截 `file:` 跳转，避免把文件拖到非聊天区域时整页被替换。
 
 ### 项目（Project）

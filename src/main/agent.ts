@@ -136,8 +136,12 @@ function transcript(messages: ChatMessage[], maxResult: number): string {
   return messages
     .map((m) => {
       if (m.role === 'user') {
-        const files = m.attachments?.map((a) => a.name).join(', ')
-        return `【用户】${files ? `(附件: ${files}) ` : ''}${m.content}`
+        // 附件的正文也要交给摘要模型：压缩之后原文不再发送，只留文件名的话模型就读不到内容了
+        const files = (m.attachments ?? []).map((a) => {
+          const text = a.kind === 'text' ? a.data : a.text
+          return text === undefined ? `(附件: ${a.name})` : `<file name="${a.name}">\n${truncate(text, maxResult)}\n</file>`
+        })
+        return `【用户】${[...files, m.content].filter(Boolean).join('\n')}`
       }
       if (m.role === 'assistant') {
         const calls = (m.toolCalls ?? []).map((tc) => `[调用 ${tc.name} ${clip(JSON.stringify(tc.args), 600)}]`).join('\n')
@@ -154,7 +158,7 @@ const SUMMARY_PROMPT = `你负责压缩一段 AI 助手与用户的工作对话�
 2. 已完成的工作与关键结论
 3. 涉及的文件路径、命令、配置、报错信息等具体细节
 4. 尚未完成的事项和下一步计划
-较长的工具结果在记录里只保留了首尾（中间标有“已截断”）。读过的文件要写明路径和看到了哪些部分，没看到的部分不要写成已知内容。
+较长的工具结果和附件在记录里只保留了首尾（中间标有“已截断”）。附件里与任务有关的内容要写进摘要。读过的文件要写明路径和看到了哪些部分，没看到的部分不要写成已知内容。
 只输出摘要本身，不要寒暄。`
 
 /** 压缩成功返回 true；没有可压缩的内容（如只有一条超长消息）返回 false */
