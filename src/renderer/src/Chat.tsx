@@ -279,8 +279,9 @@ export default function Chat({ settings, project, onEditProject, onOpenMemory, o
   }, [messages, streaming, thinking])
 
   const submit = () => {
+    if (reading) return
     const t = input.trim()
-    if ((!t && !atts.length) || running || reading) return
+    if ((!t && !atts.length) || running) return
     setInput('')
     setAtts([])
     setAttError('')
