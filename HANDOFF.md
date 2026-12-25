@@ -128,6 +128,7 @@ panda-agent-cc/
 ### 工具细节
 
 - `fs_list`：depth 最大 6，最多返回 1000 条；跳过 node_modules、.git、out、dist、.next、target、cache、artifacts。
+- 文件编码（`tools/encoding.ts`）：`fs_read` / `fs_edit` / `fs_write` 识别 UTF-8、UTF-16（按 BOM）和 GBK，改完按原编码和原 BOM 写回。Node 没有 GBK 编码器，用解码器反推出一张 字符 → 字节 的表；新内容里有 GBK 表示不了的字符时 `fs_edit` 报错、`fs_write` 改用 UTF-8 并在结果里说明。识别不出编码的文件 `fs_edit` 拒绝修改。
 - `fs_read`：输出带行号，支持 offset / limit。
 - `fs_edit`：要求 `old_str` 在文件中唯一。
 - `shell_exec`：
