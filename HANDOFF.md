@@ -105,7 +105,7 @@ panda-agent-cc/
 - 用 Electron `safeStorage`（Windows DPAPI）加密 API Key、SSH 密码和私钥口令。密文以 `enc:` 前缀加 base64 存储。
 - 文件工具只能访问白名单目录（`checkPath`，Windows 下比较路径不区分大小写）。
 - 删除时用 `shell.trashItem` 移入回收站；不允许删除工作目录根本身。
-- 每个工具的权限可设为 auto / ask / deny。未单独设置时，危险工具默认 ask，其余默认 auto。确认弹窗里可以选“始终允许此工具”。
+- 每个工具的权限可设为 auto / ask / deny。未单独设置时，危险工具默认 ask，其余默认 auto。确认弹窗里可以选“始终允许此工具”。`shell_exec` 还可以按命令前缀放行（`Settings.allowedCommands`，逻辑在 `src/shared/commands.ts`）：弹窗里选“始终允许 git status 命令”，或在 设置 → 工具权限 里逐行填写；只对不含 `; & | $ ( ) { } < >`、反引号和换行的单条命令生效，按整词比较前缀。这不是沙箱：放行 `find` 就包括 `find -delete`，白名单目录也只限制 `cwd`，命令本身能访问任何路径。
 - 窗口开启 `contextIsolation: true`。
 
 ### Agent Loop（src/main/agent.ts）

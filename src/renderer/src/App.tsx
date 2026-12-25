@@ -462,7 +462,7 @@ export default function App() {
     setSettings(s)
   }
 
-  const answerConfirm = async (a: ConfirmAnswer) => {
+  const answerConfirm = async (a: ConfirmAnswer, prefix?: string) => {
     const cur = confirms[0]
     if (!cur) return
     if (a === 'all') {
@@ -472,6 +472,7 @@ export default function App() {
       setConfirms([])
       return
     }
+    if (a === 'command' && prefix) await saveSettings({ ...settings!, allowedCommands: [...new Set([...(settings!.allowedCommands ?? []), prefix])] })
     if (a === 'tool') await saveSettings({ ...settings!, toolPermissions: { ...settings!.toolPermissions, [cur.req.tool]: 'auto' } })
     await window.api.confirm(cur.req.requestId, a !== 'deny')
     setConfirms((c) => c.slice(1))

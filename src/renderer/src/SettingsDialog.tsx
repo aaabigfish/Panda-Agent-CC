@@ -191,7 +191,8 @@ export default function SettingsDialog({ settings, onSave, onClose }: Props) {
   const save = async () => {
     if (!checkMcp(s.mcpConfig)) return setTab('MCP')
     const p = s.providers.find((x) => x.id === s.activeProviderId) ?? s.providers[0]
-    const next = { ...s }
+    // 文本框里每行一个前缀：去掉空行和首尾空格
+    const next = { ...s, allowedCommands: s.allowedCommands?.map((c) => c.trim()).filter(Boolean) }
     if (p && !p.models.includes(next.activeModel)) {
       next.activeProviderId = p.id
       next.activeModel = p.models[0] ?? ''
@@ -547,6 +548,18 @@ export default function SettingsDialog({ settings, onSave, onClose }: Props) {
                     <div className="text-xs text-mute">开启后"询问"类工具也直接执行；"禁止"的工具仍不会提供给模型。</div>
                   </div>
                 </label>
+                <div>
+                  <div className="pb-1">直接执行的命令</div>
+                  <textarea
+                    className="input font-mono !h-24"
+                    placeholder={'git status\nnpm test'}
+                    value={(s.allowedCommands ?? []).join('\n')}
+                    onChange={(e) => setS({ ...s, allowedCommands: e.target.value.split('\n') })}
+                  />
+                  <div className="text-xs text-mute">
+                    每行一个前缀。shell_exec 设为"询问"时，以这些前缀开头的单条命令不再弹窗；带管道、分号、重定向等的命令仍会询问。
+                  </div>
+                </div>
                 <div className="text-mute text-xs">自动：直接执行；询问：每次弹窗确认；禁止：不提供给模型。</div>
                 {tools.map((t, i) => {
                   const mode: PermissionMode = s.toolPermissions[t.name] ?? (t.dangerous ? 'ask' : 'auto')
