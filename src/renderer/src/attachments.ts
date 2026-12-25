@@ -64,7 +64,11 @@ export async function readAttachment(file: File): Promise<Attachment> {
   }
   // 其余文件不看扩展名，只看内容：能解码成文本的（.jwt / .pem / 无扩展名的配置等）都按文本读取
   if (file.size > MAX_TEXT) throw new Error(`${file.name} 过大，无法按文本读取（上限 1MB）`)
-  const text = decodeText(await file.arrayBuffer())
+  const buf = await file.arrayBuffer().catch(() => {
+    // 拖进来的是文件夹（或读不了的占位文件）时浏览器只给一句不带文件名的英文报错
+    throw new Error(`${file.name} 无法读取（文件夹不能直接上传，请选择里面的文件）`)
+  })
+  const text = decodeText(buf)
   if (text == null) throw new Error(`${file.name} 不是文本文件，无法读取内容`)
   return { name: file.name, kind: 'text', mediaType: file.type || 'text/plain', data: text, size: file.size }
 }
