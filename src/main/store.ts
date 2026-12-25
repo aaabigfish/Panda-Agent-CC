@@ -1,7 +1,8 @@
+import { createHash } from 'crypto'
 import { app } from 'electron'
 import { promises as fs } from 'fs'
 import { join } from 'path'
-import type { Conversation, ConversationMeta, ConversationPatch, Project } from '@shared/types'
+import type { ChatMessage, Conversation, ConversationMeta, ConversationPatch, Project } from '@shared/types'
 
 const dir = () => join(app.getPath('userData'), 'conversations')
 const projectsFile = () => join(app.getPath('userData'), 'projects.json')
@@ -50,7 +51,37 @@ export async function searchConversations(query: string): Promise<{ id: string; 
   return hits.filter((h): h is { id: string; snippet: string } => !!h)
 }
 
-export async function getConversation(id: string): Promise<Conversation | null> {
+// ---------------- 附件 / 截图单独存放 ----------------
+// 附件和工具截图（base64，动辄几 MB）不写进会话 JSON，而是按内容哈希存成
+// userData/attachments/{会话 ID}/{哈希}，JSON 里只留 ref。
+// 运行中每推进一步都要重写会话文件，这样每步读写的只有文字部分。
+// 旧版会话文件里内联的 data 照常读取，下次保存时自动拆出去。
+
+const blobDir = (convId: string) => join(app.getPath('userData'), 'attachments', convId)
+
+/** 带大块内容的对象：用户附件（data 为 base64 或文本）和工具截图（data 为 base64） */
+type Blob = { data?: string; ref?: string }
+const blobsOf = (m: ChatMessage): Blob[] => (m.role === 'user' ? (m.attachments ?? []) : m.role === 'tool' ? (m.images ?? []) : [])
+const withBlobs = (m: ChatMessage, blobs: Blob[]): ChatMessage =>
+  m.role === 'user' ? { ...m, attachments: blobs as typeof m.attachments } : m.role === 'tool' ? { ...m, images: blobs as typeof m.images } : m
+
+/** 已写盘的内容：同一个对象在一次运行里会被保存很多遍，哈希和写盘都只做一次 */
+const stored = new WeakMap<Blob, string>()
+
+async function storeBlob(convId: string, b: Blob): Promise<string> {
+  let ref = stored.get(b)
+  if (!ref) {
+    const data = b.data ?? ''
+    ref = createHash('sha256').update(data).digest('hex').slice(0, 32)
+    await fs.mkdir(blobDir(convId), { recursive: true })
+    await fs.writeFile(join(blobDir(convId), ref), data, 'utf8')
+    stored.set(b, ref)
+  }
+  return ref
+}
+
+/** 会话文件原样内容：附件可能是 ref，也可能是旧版内联的 data */
+async function readRaw(id: string): Promise<Conversation | null> {
   try {
     return JSON.parse(await fs.readFile(join(dir(), `${id}.json`), 'utf8'))
   } catch {
@@ -58,18 +89,49 @@ export async function getConversation(id: string): Promise<Conversation | null> 
   }
 }
 
+const writeRaw = (c: Conversation) => fs.writeFile(join(dir(), `${c.id}.json`), JSON.stringify(c), 'utf8')
+
+/** 只读标题、置顶、归档等信息，不加载附件 */
+export async function getConversationMeta(id: string): Promise<ConversationMeta | null> {
+  const c = await readRaw(id)
+  return c && { id: c.id, projectId: c.projectId, title: c.title, pinned: c.pinned, archived: c.archived, updatedAt: c.updatedAt }
+}
+
+/** 完整会话，附件和截图的内容已读回 */
+export async function getConversation(id: string): Promise<Conversation | null> {
+  const c = await readRaw(id)
+  if (!c) return null
+  await Promise.all(
+    c.messages.flatMap(blobsOf).map(async (b) => {
+      if (!b.ref) return
+      // 文件丢失（如手动清理过目录）时留空，不影响会话其余部分
+      b.data = await fs.readFile(join(blobDir(id), b.ref), 'utf8').catch(() => '')
+      stored.set(b, b.ref)
+      delete b.ref
+    })
+  )
+  return c
+}
+
 export async function saveConversation(c: Conversation): Promise<void> {
   await fs.mkdir(dir(), { recursive: true })
-  await fs.writeFile(join(dir(), `${c.id}.json`), JSON.stringify(c), 'utf8')
+  const messages: ChatMessage[] = []
+  for (const m of c.messages) {
+    const blobs = blobsOf(m)
+    if (!blobs.length) messages.push(m)
+    else messages.push(withBlobs(m, await Promise.all(blobs.map(async ({ data: _, ...rest }, i) => ({ ...rest, ref: await storeBlob(c.id, blobs[i]) })))))
+  }
+  await writeRaw({ ...c, messages })
 }
 
 export async function updateConversation(id: string, patch: ConversationPatch): Promise<void> {
-  const c = await getConversation(id)
-  if (c) await saveConversation({ ...c, ...patch })
+  const c = await readRaw(id)
+  if (c) await writeRaw({ ...c, ...patch })
 }
 
 export async function deleteConversation(id: string): Promise<void> {
   await fs.rm(join(dir(), `${id}.json`), { force: true })
+  await fs.rm(blobDir(id), { recursive: true, force: true })
 }
 
 export async function listProjects(): Promise<Project[]> {

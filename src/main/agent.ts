@@ -8,7 +8,7 @@ import { mcpStatus } from './mcp'
 import { memoryPrompt } from './memory'
 import { OS_NAME, SHELL_NAME } from './platform'
 import { getSettings } from './settings'
-import { deleteConversation, getConversation, getProject, saveConversation } from './store'
+import { deleteConversation, getConversation, getConversationMeta, getProject, saveConversation } from './store'
 import { findTool, getTools, isMemoryTool, permissionOf } from './tools'
 import { truncate } from './tools/types'
 import { notifyIfHidden, refreshTray } from './tray'
@@ -262,7 +262,7 @@ export async function runAgent(
   const save = async () => {
     if (run.deleted) return
     // 运行期间用户可能重命名/置顶/归档，以磁盘上的为准，避免被覆盖
-    const disk = await getConversation(convId)
+    const disk = await getConversationMeta(convId)
     if (disk) {
       conv.title = disk.title
       conv.pinned = disk.pinned

@@ -204,6 +204,13 @@ panda-agent-cc/
 - 实现方式：`runAgent(win, convId, projectId, ...)` 中把 settings 覆盖为 `{...globalSettings, allowedDirs: project.dirs}`，所以 fs/shell 工具代码无需改动；系统提示词会写明项目名和主目录。
 - 会话的 projectId 只在首次创建时写入；前端 `activeProjectId` 随打开的会话切换，启动时默认选中第一个项目。
 
+### 会话存储（main/store.ts）
+
+- 会话是 `userData/conversations/{id}.json`。用户附件和工具截图的内容（base64 / 文本）不写进这个文件，而是按内容哈希存成 `userData/attachments/{会话 ID}/{哈希}`，JSON 里只留 `ref`。运行中每推进一步都要重写会话文件，这样每步读写的只有文字部分。
+- `getConversation` 返回完整会话（内容已读回）；`getConversationMeta` 只读标题、置顶、归档，不加载附件，供运行中保存前核对用。`updateConversation`、列表和搜索都直接读写原始 JSON。
+- 同一个附件对象只哈希、写盘一次（`stored` 这个 WeakMap）。删除会话时连同它的附件目录一起删。
+- 旧版会话文件里内联的 `data` 照常读取，下次保存时自动拆出去。反过来不行：旧版应用读不了拆分后的会话里的附件。
+
 ### 项目记忆（src/main/memory.ts + tools/memory.ts + MemoryDialog.tsx）
 
 - 参考 Claude Code：每个项目一个目录，一条记忆一个 Markdown 文件，头部有 `name` / `description` / `type`（user / feedback / project / reference）。同项目所有会话共享，未归类会话没有记忆。
