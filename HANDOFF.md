@@ -103,7 +103,7 @@ panda-agent-cc/
 ### 安全
 
 - 用 Electron `safeStorage`（Windows DPAPI）加密 API Key、SSH 密码和私钥口令。密文以 `enc:` 前缀加 base64 存储。
-- 文件工具只能访问白名单目录（`checkPath`，Windows 下比较路径不区分大小写）。
+- 文件工具只能访问白名单目录（`checkPath`，Windows 下比较路径不区分大小写）。判断前先解析符号链接，白名单目录里指向外面的链接不能用来读写外面的文件。
 - 删除时用 `shell.trashItem` 移入回收站；不允许删除工作目录根本身。
 - 每个工具的权限可设为 auto / ask / deny。未单独设置时，危险工具默认 ask，其余默认 auto。确认弹窗里可以选“始终允许此工具”。
 - 窗口开启 `contextIsolation: true`。

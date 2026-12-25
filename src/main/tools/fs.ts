@@ -1,18 +1,46 @@
 import { shell } from 'electron'
-import { promises as fs } from 'fs'
-import { dirname, join, relative, resolve, sep } from 'path'
+import { promises as fs, readlinkSync, realpathSync } from 'fs'
+import { basename, dirname, join, relative, resolve, sep } from 'path'
 import type { Settings } from '@shared/types'
 import { truncate, type ToolDef } from './types'
 
 const norm = (p: string) => (process.platform === 'win32' ? p.toLowerCase() : p)
 
-/** 校验路径是否在白名单目录内，返回绝对路径 */
+/**
+ * 路径实际指向哪里：解析沿途的符号链接。路径还不存在（要新建的文件）时解析到最近的已存在祖先，再接上剩下的部分；
+ * 指向不存在目标的链接也要跟过去，否则写入时会顺着它在白名单外建文件。
+ */
+function realPath(p: string, hops = 0): string {
+  try {
+    return realpathSync.native(p)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+  }
+  if (hops > 40) throw new Error(`符号链接层数过多: ${p}`)
+  let link: string | undefined
+  try {
+    link = readlinkSync(p)
+  } catch {
+    // 不是链接，或路径本身不存在
+  }
+  if (link !== undefined) return realPath(resolve(dirname(p), link), hops + 1)
+  const parent = dirname(p)
+  return parent === p ? p : join(realPath(parent, hops + 1), basename(p))
+}
+
+/** 校验路径是否在白名单目录内（按解析符号链接后的实际位置判断），返回绝对路径 */
 export function checkPath(p: string, settings: Settings): string {
   if (!p) throw new Error('缺少 path 参数')
   const abs = resolve(p)
+  const target = norm(realPath(abs))
   const ok = settings.allowedDirs.some((d) => {
-    const root = norm(resolve(d))
-    const target = norm(abs)
+    let root: string
+    try {
+      root = norm(realPath(resolve(d)))
+    } catch {
+      // 这个目录现在解析不了（没权限、链接成环）：当它不存在，不影响其他目录
+      return false
+    }
     return target === root || target.startsWith(root.endsWith(sep) ? root : root + sep)
   })
   if (!ok) {
