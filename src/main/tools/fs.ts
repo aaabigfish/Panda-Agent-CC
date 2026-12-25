@@ -21,6 +21,20 @@ export function checkPath(p: string, settings: Settings): string {
   return abs
 }
 
+const MAX_READ = 20 * 1024 * 1024
+
+/** 读文本文件：太大或是二进制时报错并提示换用命令，不把整个文件读进内存再切行 */
+export async function readText(abs: string): Promise<string> {
+  const { size } = await fs.stat(abs)
+  if (size > MAX_READ)
+    throw new Error(`文件有 ${(size / 1024 / 1024).toFixed(1)} MB，超过 ${MAX_READ / 1024 / 1024} MB 上限。请用 shell_exec 查看需要的部分（如 head、tail、grep、sed -n）`)
+  const buf = await fs.readFile(abs)
+  // UTF-16 文本里本来就有 NUL，按 BOM 放行
+  const utf16 = (buf[0] === 0xff && buf[1] === 0xfe) || (buf[0] === 0xfe && buf[1] === 0xff)
+  if (!utf16 && buf.subarray(0, 8192).includes(0)) throw new Error('这是二进制文件，不是文本。需要查看时请用 shell_exec（如 file、xxd、strings）')
+  return buf.toString('utf8')
+}
+
 const IGNORED = new Set(['node_modules', '.git', 'out', 'dist', '.next', 'target', 'cache', 'artifacts'])
 
 async function walk(root: string, cur: string, depth: number, out: string[], limit: number) {
@@ -75,7 +89,7 @@ export const fsTools: ToolDef[] = [
     },
     async run({ path, offset = 1, limit = 2000 }, { settings }) {
       const abs = checkPath(path, settings)
-      const lines = (await fs.readFile(abs, 'utf8')).split(/\r?\n/)
+      const lines = (await readText(abs)).split(/\r?\n/)
       const start = Math.max(1, offset)
       const slice = lines.slice(start - 1, start - 1 + limit)
       const body = slice.map((l, i) => `${String(start + i).padStart(5)}| ${l}`).join('\n')
@@ -117,7 +131,7 @@ export const fsTools: ToolDef[] = [
     },
     async run({ path, old_str, new_str }, { settings }) {
       const abs = checkPath(path, settings)
-      const src = await fs.readFile(abs, 'utf8')
+      const src = await readText(abs)
       const count = src.split(old_str).length - 1
       if (count === 0) throw new Error('old_str 在文件中未找到')
       if (count > 1) throw new Error(`old_str 出现了 ${count} 次，请提供更多上下文使其唯一`)
