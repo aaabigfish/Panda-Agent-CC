@@ -261,13 +261,7 @@ export async function runAgent(
   const settings = project ? { ...globalSettings, allowedDirs: project.dirs } : globalSettings
   const save = async () => {
     if (run.deleted) return
-    // 运行期间用户可能重命名/置顶/归档，以磁盘上的为准，避免被覆盖
-    const disk = await getConversation(convId)
-    if (disk) {
-      conv.title = disk.title
-      conv.pinned = disk.pinned
-      conv.archived = disk.archived
-    }
+    // 运行期间用户可能重命名/置顶/归档：saveConversation 以磁盘上的为准，并把它们写回 conv
     await saveConversation(conv)
     // 删除可能正好发生在这次写盘的途中，这时文件会被写回来，补删一次
     if (run.deleted) await deleteConversation(convId)
