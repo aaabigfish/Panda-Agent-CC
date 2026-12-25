@@ -9,6 +9,8 @@ files:
   - '!{dist,.cache,.screenshots}/**/*'
   - '!{AGENTS,HANDOFF}.md'
   - '!electron.vite.config.*'
+  - '!tests/**/*'
+  - '!vitest.config.*'
   - '!{.npmrc,tsconfig.json,tsconfig.node.json,tsconfig.web.json}'
 win:
   executableName: pureclaude
