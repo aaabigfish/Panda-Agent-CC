@@ -133,6 +133,7 @@ panda-agent-cc/
 - `shell_exec`：
   - 通过 `powershell.exe -NoProfile -NonInteractive` 执行，输出设为 UTF-8
   - 默认超时 120 秒；超时或中断时用 `taskkill /T /F` 结束整个进程树
+- `fs_search` / `fs_find`（`tools/search.ts`）：按正则搜内容、按 glob 找文件，只读、不用确认，纯 Node 实现（不依赖 ripgrep）。跳过 `fs_list` 同样的目录、二进制文件和超过 2MB 的文件，不跟符号链接走；一次最多走过 5 万个目录项。正则是模型写的、又在主进程里同步执行，所以每个文件的匹配放在 `vm` 里跑并设 1 秒超时（`matchingLines`）：`(a+)+` 这类回溯到卡死的写法会被打断并报错。每行只匹配前 2000 个字符，结果受 30000 字符的输出上限约束。
 - `ssh_exec`：默认超时 300 秒；连接池按主机 id 复用连接；`findHost` 可按 name、id 或 host 匹配。
 - 工具输出超过 30000 字符时截断，保留首尾。
 
