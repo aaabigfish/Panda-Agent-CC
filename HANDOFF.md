@@ -111,6 +111,7 @@ panda-agent-cc/
 ### Agent Loop（src/main/agent.ts）
 
 - 最多 50 步，用 AbortController 实现中断。
+- 空闲压缩：一次运行结束后会话闲置半小时（服务端的 prompt 缓存此时早已过期）、且上下文超过压缩阈值的八成时，在后台调用一次压缩（`scheduleIdleCompact` / `idleCompact`）。新消息、删除会话、退出应用都会取消它；正在压缩时发来的消息先等它停下再开始运行。设置里“空闲时提前压缩”可以关掉（`Settings.idleCompact`，默认开）。只给运行结束时已接近阈值的会话安排。`CompactInfo.usageFrom` 记下压缩时已有的消息数，`contextSize` 不再采用这之前的消息记下的 token 用量，否则压缩完下一条消息会因为旧数字又压缩一次。
 - 中断时，已经流式输出的文本会追加 `*[已中断]*` 后保存。
 - `sanitize()` 会给缺少结果的 tool call 补一条“(已取消)”，避免 API 报错。
 - 系统提示词末尾自动追加环境信息：Windows/PowerShell、当前时间、允许的目录、SSH 主机列表。

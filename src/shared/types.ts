@@ -55,6 +55,8 @@ export interface Settings {
   maxTokens: number
   /** 上下文超过该 token 数时自动压缩较早的对话；0 = 不压缩 */
   contextLimit: number
+  /** 会话闲置几分钟后，上下文已接近压缩阈值就在后台提前压缩 */
+  idleCompact: boolean
   /** 单次任务最多调用模型的轮数；0 = 不限 */
   maxSteps: number
   /** 思考强度；模型不支持时自动关闭 */
@@ -119,6 +121,8 @@ export type ChatMessage =
 export interface CompactInfo {
   upto: number
   summary: string
+  /** 压缩时会话已有的消息数：下标在这之前的消息记下的 token 用量说的是压缩前的大小 */
+  usageFrom?: number
 }
 
 export interface BrowserTab {
