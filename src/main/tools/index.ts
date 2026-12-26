@@ -19,7 +19,7 @@ export const getTools = (): ToolDef[] => [...builtinTools, ...mcpTools()]
 export const findTool = (name: string) => getTools().find((t) => t.name === name)
 
 export const toolInfos = (): ToolInfo[] =>
-  getTools().map((t) => ({ name: t.name, description: t.description, dangerous: t.dangerous, group: groupOf(t.name) }))
+  getTools().map((t) => ({ name: t.name, description: t.description, dangerous: t.dangerous, group: groupOf(t.name), readOnly: t.readOnly }))
 
 export const isMemoryTool = (name: string) => memoryTools.some((t) => t.name === name)
 

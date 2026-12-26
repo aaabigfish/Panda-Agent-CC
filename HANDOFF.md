@@ -171,6 +171,8 @@ panda-agent-cc/
 
 ### MCP（src/main/mcp.ts）
 
+- 权限：MCP 工具一律按危险工具处理（默认询问）。设置 → 工具权限 里每个服务器的标题行有“整组设为…”，一次把它现有的工具设成自动 / 询问 / 禁止。服务器声明 `readOnlyHint` 的工具显示“只读（服务器自述）”，仅供参考：按 MCP 规范这类声明不可信，不据此自动放行。
+
 - 依赖 `@modelcontextprotocol/sdk`（纯 JS，CJS require 正常）。
 - 配置兼容 Claude Desktop：`{ "mcpServers": { name: { command, args, env, cwd } | { url, type?: 'http'|'sse', headers } , disabled? } }`。
   - stdio：`StdioClientTransport`，env 合并 `process.env`，stderr 收集后拼进错误信息。

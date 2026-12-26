@@ -18,6 +18,8 @@ export interface ToolOutput {
 export interface ToolDef {
   name: string
   description: string
+  /** MCP 服务器自己声明这个工具只读（readOnlyHint）。只是提示，服务器可以乱写，不据此放行 */
+  readOnly?: boolean
   schema: Record<string, unknown>
   /** dangerous 工具默认需要用户确认 */
   dangerous: boolean

@@ -56,11 +56,12 @@ function makeTransport(cfg: ServerConfig): Transport {
   })
 }
 
-function toToolDef(server: string, client: Client, t: { name: string; description?: string; inputSchema: any }): ToolDef {
+function toToolDef(server: string, client: Client, t: { name: string; description?: string; inputSchema: any; annotations?: { readOnlyHint?: boolean } }): ToolDef {
   const name = `mcp__${safeName(server)}__${safeName(t.name)}`.slice(0, 64)
   return {
     name,
     description: `[MCP: ${server}] ${t.description ?? t.name}`.slice(0, 1024),
+    readOnly: t.annotations?.readOnlyHint === true,
     schema: { type: 'object', properties: {}, ...t.inputSchema },
     dangerous: true,
     async run(args, ctx) {

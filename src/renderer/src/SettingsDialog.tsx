@@ -57,6 +57,14 @@ const STATE_LABEL: Record<McpServerStatus['state'], [string, string]> = {
   disabled: ['已禁用', 'text-mute']
 }
 
+const MODE_OPTIONS = (
+  <>
+    <option value="auto">自动</option>
+    <option value="ask">询问</option>
+    <option value="deny">禁止</option>
+  </>
+)
+
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="block">
@@ -552,10 +560,39 @@ export default function SettingsDialog({ settings, onSave, onClose }: Props) {
                   const mode: PermissionMode = s.toolPermissions[t.name] ?? (t.dangerous ? 'ask' : 'auto')
                   return (
                     <div key={t.name}>
-                      {t.group !== tools[i - 1]?.group && <div className="text-xs font-semibold text-mute pt-2 pb-2">{t.group}</div>}
+                      {t.group !== tools[i - 1]?.group && (
+                        <div className="flex items-center gap-2 text-xs font-semibold text-mute pt-2 pb-2">
+                          <span className="flex-1">{t.group}</span>
+                          {/* MCP 服务器的工具默认每次都问：可以按服务器整组改 */}
+                          {t.group !== '内置' && (
+                            <select
+                              className="input !w-28 !py-0.5 font-normal"
+                              value=""
+                              title="把这个服务器现有的工具全部设成同一种权限；之后新增的工具仍默认询问"
+                              onChange={(e) => {
+                                const mode = e.target.value as PermissionMode
+                                const group = Object.fromEntries(tools.filter((x) => x.group === t.group).map((x) => [x.name, mode]))
+                                setS({ ...s, toolPermissions: { ...s.toolPermissions, ...group } })
+                              }}
+                            >
+                              <option value="" disabled>
+                                整组设为…
+                              </option>
+                              {MODE_OPTIONS}
+                            </select>
+                          )}
+                        </div>
+                      )}
                       <div className="flex items-center gap-4 border-b border-line pb-3">
                         <div className="flex-1 min-w-0">
-                          <div className="font-mono">{t.name}</div>
+                          <div className="font-mono">
+                            {t.name}
+                            {t.readOnly && (
+                              <span className="ml-2 font-sans text-xs text-mute" title="服务器自己声明这个工具只读。这只是它的说法，应用不会据此自动放行">
+                                只读（服务器自述）
+                              </span>
+                            )}
+                          </div>
                           <div className="text-xs text-mute">{t.description}</div>
                         </div>
                         <select
@@ -565,9 +602,7 @@ export default function SettingsDialog({ settings, onSave, onClose }: Props) {
                             setS({ ...s, toolPermissions: { ...s.toolPermissions, [t.name]: e.target.value as PermissionMode } })
                           }
                         >
-                          <option value="auto">自动</option>
-                          <option value="ask">询问</option>
-                          <option value="deny">禁止</option>
+                          {MODE_OPTIONS}
                         </select>
                       </div>
                     </div>
