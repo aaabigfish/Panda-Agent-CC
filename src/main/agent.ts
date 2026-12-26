@@ -8,6 +8,7 @@ import { mcpStatus } from './mcp'
 import { memoryPrompt } from './memory'
 import { OS_NAME, SHELL_NAME } from './platform'
 import { getSettings } from './settings'
+import type { Settings } from '@shared/types'
 import { deleteConversation, getConversation, getProject, saveConversation } from './store'
 import { findTool, getTools, isMemoryTool, permissionOf } from './tools'
 import { truncate } from './tools/types'
@@ -28,6 +29,7 @@ export const runningCount = () => runs.size
 /** 退出应用时调用：结束正在执行的命令，避免留下孤儿进程 */
 export function stopAllAgents() {
   for (const r of runs.values()) r.ac.abort()
+  for (const id of idleJobs.keys()) void cancelIdleCompact(id)
 }
 
 export function stopAgent(convId: string) {
@@ -36,6 +38,7 @@ export function stopAgent(convId: string) {
 
 /** 删除会话前调用：停止它的运行，并保证之后不会再写盘 */
 export function discardAgent(convId: string) {
+  void cancelIdleCompact(convId, true)
   const run = runs.get(convId)
   if (!run) return
   run.deleted = true
@@ -107,7 +110,8 @@ function contextSize(conv: Conversation): number {
   let total = 0
   for (let i = conv.messages.length - 1; i >= from; i--) {
     const m = conv.messages[i]
-    if (m.role === 'assistant' && m.usage) return total + m.usage.inputTokens + m.usage.outputTokens
+    // 压缩时已经在的消息，它记下的用量说的是压缩前的大小，不能再用
+    if (m.role === 'assistant' && m.usage && i >= (conv.compact?.usageFrom ?? 0)) return total + m.usage.inputTokens + m.usage.outputTokens
     total += estimate(m)
   }
   return total + (conv.compact ? estimate({ role: 'user', content: conv.compact.summary }) : 0)
@@ -141,6 +145,74 @@ function transcript(messages: ChatMessage[], maxResult: number): string {
       return `【工具结果 ${m.name}${m.isError ? ' 失败' : ''}】${truncate(m.content, maxResult)}`
     })
     .join('\n\n')
+}
+
+// ---------------- 空闲压缩 ----------------
+// 一次运行结束后会话闲置满 IDLE_MS、且上下文已接近压缩阈值（超过 IDLE_RATIO）时，在后台先压缩好。
+// 闲置这么久之后服务端的 prompt 缓存已经过期，下一条消息本来就要按原价重发整段历史；
+// 提前压缩，下一条消息发得更小，也不用等到撞上阈值时在任务中途停下来压缩。
+
+const IDLE_MS = 30 * 60_000
+// 压缩是有损的，所以只提前压缩本来很快就要压缩的会话，不把可用的上下文缩小太多
+const IDLE_RATIO = 0.8
+
+const nearLimit = (conv: Conversation, settings: Settings) =>
+  settings.idleCompact && settings.contextLimit > 0 && contextSize(conv) > settings.contextLimit * IDLE_RATIO
+
+interface IdleJob {
+  /** 中止它：还在等的不再开始，已经开始的停掉 */
+  ac: AbortController
+  /** 等待和压缩（含写盘）全部结束的时刻 */
+  done: Promise<void>
+  /** 会话已被删除：不能再把会话文件写回去 */
+  deleted?: boolean
+}
+const idleJobs = new Map<string, IdleJob>()
+
+function scheduleIdleCompact(win: BrowserWindow, convId: string) {
+  const ac = new AbortController()
+  const idle = new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(resolve, IDLE_MS)
+    ac.signal.addEventListener('abort', () => (clearTimeout(timer), reject(new Error('aborted'))), { once: true })
+  })
+  const job: IdleJob = {
+    ac,
+    done: idle
+      .then(() => idleCompact(win, convId, job))
+      .catch(() => {}) // 被取消，或后台压缩失败：不打扰用户，下次运行撞上阈值时照常压缩
+      .finally(() => {
+        if (idleJobs.get(convId) === job) idleJobs.delete(convId)
+      })
+  }
+  idleJobs.set(convId, job)
+}
+
+/** 取消空闲压缩，并等它收尾（已经在写盘的话要等写完，之后才能安全地读写这个会话） */
+async function cancelIdleCompact(convId: string, deleted = false) {
+  const job = idleJobs.get(convId)
+  if (!job) return
+  idleJobs.delete(convId)
+  job.deleted = deleted
+  job.ac.abort()
+  await job.done
+}
+
+async function idleCompact(win: BrowserWindow, convId: string, job: IdleJob) {
+  // 等的这段时间里设置可能改了，重新判断一次
+  const settings = await getSettings()
+  const conv = await getConversation(convId)
+  if (!conv || !nearLimit(conv, settings)) return
+  const provider = settings.providers.find((p) => p.id === settings.activeProviderId)
+  if (!provider) return
+  const req = { provider, model: settings.activeModel, maxTokens: settings.maxTokens, thinking: settings.thinkingEffort, signal: job.ac.signal }
+  if (!(await compactConversation(conv, req, settings.contextLimit)) || job.ac.signal.aborted) return
+  // 压缩期间用户可能重命名 / 置顶 / 归档了会话：只把摘要写进磁盘上的那份
+  const disk = await getConversation(convId)
+  if (!disk) return
+  await saveConversation({ ...disk, compact: conv.compact })
+  // 删除可能正好发生在这次写盘的途中，这时文件会被写回来，补删一次
+  if (job.deleted) await deleteConversation(convId)
+  else if (!win.isDestroyed()) win.webContents.send('agent:event', convId, { type: 'compacted', compact: conv.compact! } satisfies AgentEvent)
 }
 
 const SUMMARY_PROMPT = `你负责压缩一段 AI 助手与用户的工作对话，摘要会替代原文供助手继续工作。请用中文输出，保留：
@@ -185,7 +257,7 @@ async function compactConversation(conv: Conversation, req: Omit<LLMRequest, 'sy
     if (!isContextOverflow(e)) throw e
     return summarize(1500)
   })
-  conv.compact = { upto: cut, summary: res.content.trim() }
+  conv.compact = { upto: cut, summary: res.content.trim(), usageFrom: conv.messages.length }
   return true
 }
 
@@ -244,6 +316,8 @@ export async function runAgent(
   const ac = run.ac
   runs.set(convId, run)
   refreshTray()
+  // 后台的空闲压缩正在改这个会话的话，等它停下再读
+  await cancelIdleCompact(convId)
   const emit = (e: AgentEvent) => !win.isDestroyed() && win.webContents.send('agent:event', convId, e)
 
   const now = Date.now()
@@ -410,5 +484,6 @@ export async function runAgent(
   } finally {
     runs.delete(convId)
     refreshTray()
+    if (!run.deleted && nearLimit(conv, settings)) scheduleIdleCompact(win, convId)
   }
 }

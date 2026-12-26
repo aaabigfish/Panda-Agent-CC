@@ -318,6 +318,10 @@ export default function SettingsDialog({ settings, onSave, onClose }: Props) {
                     />
                   </Field>
                 </div>
+                <label className="flex items-center gap-2 cursor-pointer w-fit" title="任务结束后会话闲置半小时、上下文超过压缩阈值的八成时，在后台先压缩好。会多一次模型调用，换来之后每条消息发得更小">
+                  <input type="checkbox" checked={s.idleCompact} disabled={!s.contextLimit} onChange={(e) => setS({ ...s, idleCompact: e.target.checked })} />
+                  空闲时提前压缩
+                </label>
                 <div className="text-xs text-mute -mt-2 leading-relaxed">
                   最大输出超过模型上限时会自动降到模型允许的值。上下文超过阈值时，较早的对话会由模型总结成摘要后再发送（界面仍保留完整记录）。请求失败会自动重试最多 10 次。
                 </div>

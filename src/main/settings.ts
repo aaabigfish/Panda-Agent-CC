@@ -23,6 +23,7 @@ const defaults: Settings = {
   systemPrompt: DEFAULT_SYSTEM_PROMPT,
   maxTokens: 32000,
   contextLimit: 100000,
+  idleCompact: true,
   maxSteps: 0,
   thinkingEffort: 'off',
   allowedDirs: [],
