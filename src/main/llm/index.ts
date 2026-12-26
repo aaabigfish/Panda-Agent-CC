@@ -65,6 +65,23 @@ const statusOf = (e: unknown) => (e as { status?: number }).status
 const msgOf = (e: unknown) => (e as Error)?.message ?? String(e)
 const isThinkingError = (e: unknown) => statusOf(e) === 400 && /thinking|reasoning|signature|budget/i.test(msgOf(e))
 
+// OpenAI 接口限制输出长度的参数有两个名字：老的 max_tokens，和推理模型（o 系列、GPT-5 系列）要求的 max_completion_tokens。
+// 用错了直接 400。兼容接口（DeepSeek、通义、本地模型等）大多只认 max_tokens，所以不能一刀切。
+type OutputLimitParam = 'max_tokens' | 'max_completion_tokens'
+
+/** 按模型名猜；带服务商前缀的名字（openai/o3、azure/gpt-5）先去掉前缀 */
+export function guessOutputLimitParam(model: string): OutputLimitParam {
+  return /^(o\d|gpt-5)/i.test(model.slice(model.lastIndexOf('/') + 1)) ? 'max_completion_tokens' : 'max_tokens'
+}
+
+/** 报错说的是这个参数名不被接受（而不是数值太大）：该换另一个名字 */
+const isOutputLimitParamError = (message: string) =>
+  /max_(completion_)?tokens/.test(message) && /unsupported|not supported|unrecognized|unknown|not permitted|unexpected/i.test(message)
+
+/** 按模型名猜错了的模型，实际该用哪个（从 API 报错中学到），key = providerId::model */
+const outputLimitParams = new Map<string, OutputLimitParam>()
+const outputLimitParamOf = (req: LLMRequest) => outputLimitParams.get(`${req.provider.id}::${req.model}`) ?? guessOutputLimitParam(req.model)
+
 /** 上下文超长（需要压缩后再发） */
 export function isContextOverflow(e: unknown) {
   return statusOf(e) === 400 && /context.?length|context.?window|prompt is too long|too many tokens|maximum context|input.*too long/i.test(msgOf(e))
@@ -73,7 +90,8 @@ export function isContextOverflow(e: unknown) {
 /** 从 "max_tokens 超出上限" 的报错里解析出模型上限 */
 function parseOutputCap(e: unknown, requested: number): number | undefined {
   if (statusOf(e) !== 400 || !/max_tokens|max_completion_tokens|output tokens|completion tokens/i.test(msgOf(e))) return
-  const nums = (msgOf(e).match(/\d+/g) ?? []).map(Number).filter((n) => n >= 256 && n < requested)
+  // SDK 的报错信息以状态码开头（"400 Unsupported parameter…"），那个 400 不是上限
+  const nums = (msgOf(e).replace(/^\d{3}\b/, '').match(/\d+/g) ?? []).map(Number).filter((n) => n >= 256 && n < requested)
   return nums.length ? Math.max(...nums) : undefined
 }
 
@@ -94,6 +112,7 @@ function sleep(ms: number, signal: AbortSignal) {
 export async function callLLM(req: LLMRequest): Promise<LLMResult> {
   if (!req.provider.apiKey) throw new Error(`Provider "${req.provider.name}" 未配置 API Key，请在设置中填写`)
   const key = `${req.provider.id}::${req.model}`
+  let limitParamFlipped = false
   // 思考相关报错的降级：0 正常；1 不回传历史思考内容；2 本次关闭思考
   let fallback = 0
   for (let attempt = 0; ; ) {
@@ -125,6 +144,16 @@ export async function callLLM(req: LLMRequest): Promise<LLMResult> {
           noThinking.add(key)
           continue
         }
+      }
+      // OpenAI 接口：输出长度的参数名不对，换另一个再试一次
+      if (statusOf(e) === 400 && req.provider.type !== 'anthropic' && isOutputLimitParamError(msgOf(e))) {
+        if (!limitParamFlipped) {
+          limitParamFlipped = true
+          outputLimitParams.set(key, outputLimitParamOf(req) === 'max_tokens' ? 'max_completion_tokens' : 'max_tokens')
+          continue
+        }
+        // 两个名字都不行：别把换过去的那个记下来
+        outputLimitParams.delete(key)
       }
       if (!retryable(e) || attempt >= MAX_RETRIES) throw e
       attempt++
@@ -321,7 +350,7 @@ async function callOpenAI(req: CallReq): Promise<LLMResult> {
   const stream = await client.chat.completions.create(
     {
       model: req.model,
-      max_tokens: req.maxTokens,
+      [outputLimitParamOf(req)]: req.maxTokens,
       ...(req.thinking && req.thinking !== 'off' ? { reasoning_effort: req.thinking } : {}),
       stream: true,
       stream_options: { include_usage: true },
