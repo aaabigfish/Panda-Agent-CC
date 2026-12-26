@@ -250,6 +250,7 @@ panda-agent-cc/
 - 会话：`userData/conversations/{id}.json`
 - 项目：`userData/projects.json`
 - 项目记忆：`userData/memory/{projectId}/{name}.md`
+- 文件修改前的快照：`userData/backups/{convId}/`（`tools/backup.ts`）。`fs_write` / `fs_edit` 执行前把文件现状存到 `userData/backups/{convId}/`（每会话最多 200 份、共 100MB，单个文件 10MB 以内；是被改文件的明文副本），`fs_undo` 工具按文件一步步恢复。只覆盖这两个工具，`shell_exec` 改的文件不在内。删除会话时一并清掉。
 
 ### 默认设置
 
