@@ -120,6 +120,7 @@ panda-agent-cc/
 
 ### LLM（src/main/llm/index.ts）
 
+- 重试等待（`llm/retry.ts`）：响应带 `retry-after-ms` / `retry-after` 时按它等（不少于指数退避的时间，最多 2 分钟），否则按 1、2、4…30 秒退避。
 - Anthropic：连续的多条 tool_result 合并成一条 user 消息。
 - OpenAI：流式返回的 tool_calls 按 index 累积参数；参数 JSON 解析失败时，原文放进 `_invalid_json`。
 - 输出达到 `max_tokens` 被截断时（Anthropic `stop_reason: max_tokens` / OpenAI `finish_reason: length`），`LLMResult.truncated` 为 true，agent 不执行最后一个工具调用，而是把“参数不完整”作为工具结果回给模型。原因：Anthropic SDK 会把半截 JSON 容错解析成缺字段或数字变短的对象。
