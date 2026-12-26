@@ -21,6 +21,8 @@ export interface ToolDef {
   schema: Record<string, unknown>
   /** dangerous 工具默认需要用户确认 */
   dangerous: boolean
+  /** 只读、与其他调用互不影响：同一步里有多个这样的调用时可以同时执行 */
+  parallel?: boolean
   run(args: any, ctx: ToolContext): Promise<string | ToolOutput>
 }
 
