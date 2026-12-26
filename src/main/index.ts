@@ -15,6 +15,7 @@ import { getSettings, saveSettings } from './settings'
 import { deleteConversation, deleteProject, getConversation, listConversations, listProjects, saveProject, searchConversations, updateConversation } from './store'
 import { killAllTasks, killConvTasks, killTask, listTasks, runningTaskCount, taskOutput } from './tasks'
 import { toolInfos } from './tools'
+import { removeBackups } from './tools/backup'
 import { resolveAsk } from './tools/ask'
 import type { AskAnswer } from '@shared/types'
 import { closeAllSsh } from './tools/ssh'
@@ -126,6 +127,7 @@ function registerIpc() {
     discardAgent(id)
     browser.closeConv(id)
     killConvTasks(id, true)
+    void removeBackups(id)
     return deleteConversation(id)
   })
   ipcMain.handle('shell:openPath', (_e, path: string) => shell.openPath(path))
@@ -140,6 +142,7 @@ function registerIpc() {
     ids.forEach((cid) => {
       browser.closeConv(cid)
       killConvTasks(cid, true)
+      void removeBackups(cid)
     })
     await deleteProjectMemory(id)
   })
