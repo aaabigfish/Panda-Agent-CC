@@ -136,6 +136,8 @@ panda-agent-cc/
 - `ssh_exec`：默认超时 300 秒；连接池按主机 id 复用连接；`findHost` 可按 name、id 或 host 匹配。
 - 工具输出超过 30000 字符时截断，保留首尾。
 
+- 改之前检查文件有没有被动过（`tools/freshness.ts`）：`fs_read` 记下文件的修改时间，`fs_write` / `fs_edit` 发现它在那之后变了就报错，让模型先重新读。模型没读过的文件不检查；记录只在内存里。
+
 ### 内置浏览器（src/main/browser.ts + tools/browser.ts）
 
 - 每个标签页是一个 `WebContentsView`，`addChildView` 叠在主窗口上；标签 id = `webContents.id`。
