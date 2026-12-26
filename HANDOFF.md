@@ -132,6 +132,7 @@ panda-agent-cc/
 - `fs_edit`：要求 `old_str` 在文件中唯一。
 - `shell_exec`：
   - 通过 `powershell.exe -NoProfile -NonInteractive` 执行，输出设为 UTF-8
+  - 后台任务自己结束（不是被停掉）后，下一条成功的工具结果末尾会带上一句“后台任务 … 已结束”（`tasks.ts` 的 `takeFinished`），模型不用轮询 `task_output`。模型不再调用工具时不会被叫醒。
   - 默认超时 120 秒；超时或中断时用 `taskkill /T /F` 结束整个进程树
 - `ssh_exec`：默认超时 300 秒；连接池按主机 id 复用连接；`findHost` 可按 name、id 或 host 匹配。
 - 工具输出超过 30000 字符时截断，保留首尾。

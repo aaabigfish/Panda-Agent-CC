@@ -48,6 +48,19 @@ interface Task {
 }
 
 const tasks = new Map<string, Task>()
+/** 已经自己结束、但还没告诉模型的任务，按会话 */
+const unreported = new Map<string, BgTask[]>()
+
+/**
+ * 取走这个会话里刚结束的后台任务，写成一段可以接在工具结果后面的说明；没有时返回空串。
+ * 模型把命令放到后台后不会自己知道它什么时候结束，只能轮询 task_output。
+ */
+export function takeFinished(convId: string): string {
+  const done = unreported.get(convId)
+  if (!done) return ''
+  unreported.delete(convId)
+  return done.map((i) => `\n\n[后台任务 ${i.id}「${i.title}」已结束：${i.status === 'done' ? '成功' : '失败'}，exit code ${i.exitCode}。用 task_output 查看输出]`).join('')
+}
 
 function notify(convId: string) {
   for (const w of BrowserWindow.getAllWindows()) if (!w.isDestroyed()) w.webContents.send('tasks:changed', convId)
@@ -72,7 +85,11 @@ export function startTask(convId: string, title: string, command: string, cwd: s
     if (err) t.out += `\n启动失败: ${err}`
     t.info.endedAt = Date.now()
     t.info.exitCode = code
-    if (t.info.status === 'running') t.info.status = code === 0 ? 'done' : 'failed'
+    if (t.info.status === 'running') {
+      t.info.status = code === 0 ? 'done' : 'failed'
+      // 自己结束的（不是被停掉的）记下来，等模型下一次拿到工具结果时告诉它
+      unreported.set(convId, [...(unreported.get(convId) ?? []), { ...t.info }])
+    }
     notify(convId)
   }
   child.on('close', (code) => finish(code))
@@ -107,6 +124,7 @@ export function killConvTasks(convId: string, remove = false) {
     killTask(t.info.id)
     if (remove) tasks.delete(t.info.id)
   }
+  if (remove) unreported.delete(convId)
 }
 
 export const runningTaskCount = () => [...tasks.values()].filter((t) => t.info.status === 'running').length
