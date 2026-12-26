@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk'
 import OpenAI from 'openai'
+import { retryDelay } from './retry'
 import { net } from 'electron'
 import type { Attachment, ChatMessage, ImageBlock, ProviderConfig, ThinkingBlock, ThinkingEffort, ToolCall, Usage } from '@shared/types'
 import type { ToolDef } from '../tools/types'
@@ -129,7 +130,7 @@ export async function callLLM(req: LLMRequest): Promise<LLMResult> {
       if (!retryable(e) || attempt >= MAX_RETRIES) throw e
       attempt++
       req.onRetry?.(attempt, MAX_RETRIES, msgOf(e))
-      await sleep(Math.min(1000 * 2 ** (attempt - 1), 30000), req.signal)
+      await sleep(retryDelay(e, attempt), req.signal)
     }
   }
 }
