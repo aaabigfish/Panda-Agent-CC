@@ -1,4 +1,5 @@
 import type { ConfirmRequest } from '@shared/types'
+import EditDiff from './EditDiff'
 
 export type ConfirmAnswer = 'deny' | 'once' | 'tool' | 'all'
 
@@ -16,7 +17,14 @@ export default function ConfirmDialog({ req, onAnswer }: Props) {
           需要确认：<span className="font-mono text-accent">{req.tool}</span>
         </div>
         <div className="p-5 overflow-auto space-y-3">
-          <pre className="font-mono text-xs whitespace-pre-wrap bg-panel rounded p-3">{JSON.stringify(rest, null, 2)}</pre>
+          {req.tool === 'fs_edit' && typeof rest.old_str === 'string' && typeof rest.new_str === 'string' ? (
+            <>
+              <div className="font-mono text-xs break-all">{String(rest.path)}</div>
+              <EditDiff oldStr={rest.old_str} newStr={rest.new_str} />
+            </>
+          ) : (
+            <pre className="font-mono text-xs whitespace-pre-wrap bg-panel rounded p-3">{JSON.stringify(rest, null, 2)}</pre>
+          )}
           {typeof content === 'string' && (
             <>
               <div className="text-mute text-xs">写入内容：</div>
