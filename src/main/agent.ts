@@ -301,9 +301,18 @@ export async function runAgent(
         emit({ type: 'status', text: `请求失败，正在重试（${attempt}/${max}）：${err.slice(0, 120)}`, resetStream: true })
       }
     }
+    // 压缩失败（摘要请求出错）不该让任务跟着失败：这一步照常发，过一分钟再试（摘要请求自己已经重试过多次，马上再试多半还是失败）
+    const COMPACT_RETRY_MS = 60_000
+    let compactFailedAt = 0
     const compact = async () => {
+      if (Date.now() - compactFailedAt < COMPACT_RETRY_MS) return false
       emit({ type: 'status', text: '上下文较长，正在压缩较早的对话…' })
-      const ok = await compactConversation(conv, base, settings.contextLimit || 100000)
+      const ok = await compactConversation(conv, base, settings.contextLimit || 100000).catch((e) => {
+        if (ac.signal.aborted) throw e
+        compactFailedAt = Date.now()
+        emit({ type: 'status', text: `压缩对话失败，先继续任务：${String((e as Error).message ?? e).slice(0, 120)}` })
+        return false
+      })
       if (ok) {
         await save()
         emit({ type: 'compacted', compact: conv.compact! })
