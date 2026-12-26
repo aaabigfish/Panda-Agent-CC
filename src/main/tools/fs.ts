@@ -45,6 +45,7 @@ export const fsTools: ToolDef[] = [
     name: 'fs_list',
     description: '列出目录内容。depth>1 时递归（自动跳过 node_modules/.git 等）。目录以 / 结尾。',
     dangerous: false,
+    parallel: true,
     schema: {
       type: 'object',
       properties: {
@@ -64,6 +65,7 @@ export const fsTools: ToolDef[] = [
     name: 'fs_read',
     description: '读取文本文件内容，返回带行号的内容。大文件可用 offset/limit 分段读取（按行）。',
     dangerous: false,
+    parallel: true,
     schema: {
       type: 'object',
       properties: {

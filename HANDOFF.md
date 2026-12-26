@@ -127,6 +127,7 @@ panda-agent-cc/
 
 ### 工具细节
 
+- 一步里的工具调用按顺序执行。例外：标了 `ToolDef.parallel` 的只读工具（`fs_list`、`fs_read`）且权限是“自动”时，同一步里连续的两个以上会一起开跑（`parallel.ts`），结果仍按原顺序写进对话。中间隔着别的工具（比如先改再读）时不合并，保持先后顺序。
 - `fs_list`：depth 最大 6，最多返回 1000 条；跳过 node_modules、.git、out、dist、.next、target、cache、artifacts。
 - `fs_read`：输出带行号，支持 offset / limit。
 - `fs_edit`：要求 `old_str` 在文件中唯一。
