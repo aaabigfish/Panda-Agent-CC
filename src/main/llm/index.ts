@@ -2,6 +2,7 @@ import Anthropic from '@anthropic-ai/sdk'
 import OpenAI from 'openai'
 import { net } from 'electron'
 import type { Attachment, ChatMessage, ImageBlock, ProviderConfig, ThinkingBlock, ThinkingEffort, ToolCall, Usage } from '@shared/types'
+import { refusalNote } from './refusal'
 import type { ToolDef } from '../tools/types'
 
 // 用 Chromium 网络栈发请求，自动走系统代理（Node 自带的 fetch 不读系统代理）。
@@ -237,7 +238,13 @@ async function callAnthropic(req: CallReq): Promise<LLMResult> {
   )
   stream.on('text', req.onText)
   if (req.onThinking) stream.on('thinking', req.onThinking)
+  // 拒答的类别在 message_delta 里；这一版 SDK 汇总最终消息时不带它，要自己从原始事件里取
+  let stopDetails: { category?: string | null } | null | undefined
+  stream.on('streamEvent', (ev) => {
+    if (ev.type === 'message_delta') stopDetails = (ev.delta as { stop_details?: typeof stopDetails }).stop_details ?? stopDetails
+  })
   const msg = await stream.finalMessage()
+  stopDetails ??= (msg as { stop_details?: typeof stopDetails }).stop_details
   let content = ''
   const thinking: ThinkingBlock[] = []
   const toolCalls: ToolCall[] = []
@@ -254,6 +261,8 @@ async function callAnthropic(req: CallReq): Promise<LLMResult> {
     outputTokens: u.output_tokens,
     cacheReadTokens: cacheRead || undefined
   }
+  // 拒答：已经生成的半截内容和工具调用都不能用（SDK 的类型里还没有这个结束原因）
+  if ((msg.stop_reason as string) === 'refusal') return { content: refusalNote(stopDetails?.category), toolCalls: [], usage }
   return { content, thinking: thinking.length ? thinking : undefined, toolCalls, truncated: msg.stop_reason === 'max_tokens', usage }
 }
 
@@ -340,6 +349,8 @@ async function callOpenAI(req: CallReq): Promise<LLMResult> {
   const partial: { id: string; name: string; args: string }[] = []
   let usage: Usage | undefined
   let truncated = false
+  /** 输出被服务商的内容过滤拦下 */
+  let filtered = false
   for await (const chunk of stream) {
     // 开启 include_usage 后，最后一个 chunk 的 choices 为空、只带 usage
     if (chunk.usage) {
@@ -351,6 +362,7 @@ async function callOpenAI(req: CallReq): Promise<LLMResult> {
       }
     }
     if (chunk.choices[0]?.finish_reason === 'length') truncated = true
+    if (chunk.choices[0]?.finish_reason === 'content_filter') filtered = true
     const delta = chunk.choices[0]?.delta
     if (!delta) continue
     // DeepSeek / Qwen 等返回 reasoning_content，OpenRouter 等返回 reasoning
@@ -379,5 +391,6 @@ async function callOpenAI(req: CallReq): Promise<LLMResult> {
     }
     return { id: p.id || `call_${Date.now()}_${i}`, name: p.name, args }
   })
+  if (filtered) return { content: [content, refusalNote()].filter(Boolean).join('\n\n'), toolCalls: [], usage }
   return { content, thinking: reasoning ? [{ text: reasoning }] : undefined, toolCalls, truncated, usage }
 }
