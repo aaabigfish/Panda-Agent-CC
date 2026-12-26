@@ -1,6 +1,7 @@
 import Anthropic from '@anthropic-ai/sdk'
 import OpenAI from 'openai'
 import { net } from 'electron'
+import { guessThinkingStyle, isThinkingStyleError, thinkingFields, wantsSummarizedDisplay, type ThinkingStyle } from './thinking'
 import type { Attachment, ChatMessage, ImageBlock, ProviderConfig, ThinkingBlock, ThinkingEffort, ToolCall, Usage } from '@shared/types'
 import type { ToolDef } from '../tools/types'
 
@@ -56,6 +57,12 @@ export interface LLMResult {
 type CallReq = LLMRequest & { historyThinking: boolean }
 
 const MAX_RETRIES = 10
+/** 按模型名猜错了思考参数写法的模型，实际该用哪种（从 API 报错中学到），key = providerId::model */
+const thinkingStyles = new Map<string, ThinkingStyle>()
+const thinkingStyleOf = (req: LLMRequest) => thinkingStyles.get(`${req.provider.id}::${req.model}`) ?? guessThinkingStyle(req.model)
+/** 不认识 thinking.display 的模型（从 API 报错中学到），key 同上 */
+const noThinkingDisplay = new Set<string>()
+const thinkingDisplayOf = (req: LLMRequest) => wantsSummarizedDisplay(req.model) && !noThinkingDisplay.has(`${req.provider.id}::${req.model}`)
 /** 各模型实际允许的最大输出 token（从 API 报错中学到），key = providerId::model */
 const outputCaps = new Map<string, number>()
 /** 不支持思考参数的模型（从 API 报错中学到） */
@@ -96,6 +103,7 @@ export async function callLLM(req: LLMRequest): Promise<LLMResult> {
   const key = `${req.provider.id}::${req.model}`
   // 思考相关报错的降级：0 正常；1 不回传历史思考内容；2 本次关闭思考
   let fallback = 0
+  let styleFlipped = false
   for (let attempt = 0; ; ) {
     const maxTokens = Math.min(req.maxTokens, outputCaps.get(key) ?? Infinity)
     const thinkingOn = !!req.thinking && req.thinking !== 'off' && fallback < 2 && !noThinking.has(key)
@@ -113,6 +121,21 @@ export async function callLLM(req: LLMRequest): Promise<LLMResult> {
       const cap = parseOutputCap(e, maxTokens)
       if (cap) {
         outputCaps.set(key, cap)
+        continue
+      }
+      // 思考参数的写法不对：换另一种再试一次（见 thinking.ts）；两种都不认，就是这个模型不支持思考
+      if (statusOf(e) === 400 && thinkingOn && req.provider.type === 'anthropic' && /display/i.test(msgOf(e)) && thinkingDisplayOf(req)) {
+        noThinkingDisplay.add(key)
+        continue
+      }
+      if (statusOf(e) === 400 && thinkingOn && req.provider.type === 'anthropic' && isThinkingStyleError(msgOf(e))) {
+        if (styleFlipped) {
+          fallback = 2
+          noThinking.add(key)
+        } else {
+          styleFlipped = true
+          thinkingStyles.set(key, thinkingStyleOf(req) === 'adaptive' ? 'budget' : 'adaptive')
+        }
         continue
       }
       if (isThinkingError(e)) {
@@ -222,7 +245,7 @@ async function callAnthropic(req: CallReq): Promise<LLMResult> {
     {
       model: req.model,
       max_tokens: req.maxTokens,
-      ...(budget ? { thinking: { type: 'enabled' as const, budget_tokens: budget } } : {}),
+      ...thinkingFields(thinkingStyleOf(req), req.thinking, budget, thinkingDisplayOf(req)),
       system: req.system,
       messages: toAnthropic(req.messages, req.historyThinking),
       tools: req.tools.length
