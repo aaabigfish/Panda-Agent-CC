@@ -114,6 +114,7 @@ panda-agent-cc/
 - 中断时，已经流式输出的文本会追加 `*[已中断]*` 后保存。
 - `sanitize()` 会给缺少结果的 tool call 补一条“(已取消)”，避免 API 报错。
 - 系统提示词末尾自动追加环境信息：Windows/PowerShell、当前时间、允许的目录、SSH 主机列表。
+- 压缩（摘要请求）失败时任务不中断：这一步照常发送，60 秒内不再尝试压缩。请求因超出模型窗口被拒、而压缩又失败时，仍按原来的超限错误结束。
 - IPC 事件：
   - `agent:event`，参数为 convId 和 AgentEvent
   - `agent:confirm`，参数为 convId 和 ConfirmRequest
