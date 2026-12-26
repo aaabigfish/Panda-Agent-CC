@@ -5,11 +5,12 @@ import { browserTools } from './browser'
 import { computerTools } from './computer'
 import { fsTools } from './fs'
 import { memoryTools } from './memory'
+import { searchTools } from './search'
 import { shellTools } from './shell'
 import { sshTools } from './ssh'
 import type { ToolDef } from './types'
 
-const builtinTools: ToolDef[] = [...askTools, ...memoryTools, ...fsTools, ...shellTools, ...sshTools, ...browserTools, ...computerTools]
+const builtinTools: ToolDef[] = [...askTools, ...memoryTools, ...fsTools, ...searchTools, ...shellTools, ...sshTools, ...browserTools, ...computerTools]
 
 const groupOf = (name: string) => (name.startsWith('mcp__') ? `MCP: ${name.split('__')[1]}` : '内置')
 
