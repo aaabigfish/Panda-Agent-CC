@@ -260,6 +260,7 @@ panda-agent-cc/
 - **以上模型名是凭印象填的，可能需要在设置里改成实际可用的模型 ID。**
 - `maxTokens` 默认 8192。
 - 系统提示词（中文）：设定为软件工程师助手；动手前先查看现状；涉及密钥等敏感信息或不可逆操作时必须提醒用户确认。
+- 思考参数（`llm/thinking.ts`）：Opus / Sonnet 4.6 起、Haiku 5 起和 Fable / Mythos 用 `thinking: { type: 'adaptive', display: 'summarized' }` 加 `output_config.effort`（设置里的 低 / 中 / 高）；更早的模型用 `budget_tokens`。按模型名判断，认不出的按旧写法；接口报参数不对时换另一种再试，并记住。设置为“关”时不带任何思考字段，新模型仍会按自己的默认思考（它们关不掉）。SDK 0.39 的类型里没有这些字段，是作为额外字段原样发出的。
 
 ## 6. 运行与构建
 
