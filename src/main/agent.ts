@@ -7,6 +7,7 @@ import { callLLM, isContextOverflow, type LLMRequest } from './llm'
 import { mcpStatus } from './mcp'
 import { memoryPrompt } from './memory'
 import { OS_NAME, SHELL_NAME } from './platform'
+import { MAX_REPEATS, repeatedFailure } from './repeatGuard'
 import { getSettings } from './settings'
 import { deleteConversation, getConversation, getProject, saveConversation } from './store'
 import { findTool, getTools, isMemoryTool, permissionOf } from './tools'
@@ -393,6 +394,8 @@ export async function runAgent(
         }
         await push({ role: 'tool', toolCallId: tc.id, name: tc.name, content, isError, images })
         emit({ type: 'status', text: '' })
+        if (repeatedFailure(ac.signal, tc, isError))
+          throw new Error(`${tc.name} 用同样的参数连续失败了 ${MAX_REPEATS} 次，已暂停，避免原地打转。看一下上面的报错，补充说明后再发消息继续`)
       }
       if (step === maxSteps - 1)
         emit({ type: 'error', error: `已达到最大步数 ${maxSteps}，已暂停。发送"继续"可接着执行，或在设置里调大/设为 0 不限` })

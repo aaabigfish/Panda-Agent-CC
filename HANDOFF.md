@@ -112,6 +112,7 @@ panda-agent-cc/
 
 - 最多 50 步，用 AbortController 实现中断。
 - 中断时，已经流式输出的文本会追加 `*[已中断]*` 后保存。
+- 同一个工具调用（名字和参数都相同）连续失败 3 次时结束这次运行并报错（`repeatGuard.ts`）。中间有一次成功或换了调用就重新计数。
 - `sanitize()` 会给缺少结果的 tool call 补一条“(已取消)”，避免 API 报错。
 - 系统提示词末尾自动追加环境信息：Windows/PowerShell、当前时间、允许的目录、SSH 主机列表。
 - IPC 事件：
